@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.1](https://github.com/divmora/code-review-console/compare/v0.16.0...v0.16.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **build:** run the pinned pnpm with npx when pnpm isn't installed ([#175](https://github.com/divmora/code-review-console/issues/175)) ([c4dcfbd](https://github.com/divmora/code-review-console/commit/c4dcfbd548be8b7a1f8165b4b930b3964e3bc851))
+
 ## [0.16.0](https://github.com/divmora/code-review-console/compare/v0.15.0...v0.16.0) (2026-11-30)
 
 
