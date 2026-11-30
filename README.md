@@ -126,7 +126,7 @@ Provider keys and cloud credentials (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEM
 ## Development
 
 ```bash
-make build      # bin/code-review-console (builds the admin UI first if it's missing; needs Node.js)
+make build      # bin/code-review-console (builds the admin UI first if it's missing; needs Node.js 26 and pnpm)
 make web        # rebuild the admin UI (web/ → internal/admin/ui, embedded; not committed)
 make web-dev    # admin UI dev server on :5173, proxying to a console on :8080
 make test       # unit tests (the admin tests need the built UI; make builds it)
