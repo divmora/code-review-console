@@ -24,10 +24,17 @@ The console runs the `codereview` CLI for every review, so the two must agree on
 - **Approving merge requests** (Settings → Approve merge requests) needs v0.5.0 or later: older CLIs
   don't know `--approve`, and reviews fail while it is on. v0.5.0 also anchors scores to the
   previous review, so they don't swing between runs.
-- **Labels** (a review setting) need v0.8.0 or later, which the console image bundles. **Flow
+- **Labels** (a review setting) need v0.8.0 or later. **Flow
   diagrams** (a review setting, and `@bot diagram`) need v0.7.0 or later. Older CLIs reject these
   settings, so the admin panel refuses them while the Executor runs an older release, and the console
   sends them only when they're set.
+- **v0.9.0, which the console image bundles, changed how the approval rule is passed.** It reads
+  the rule and the `@bot` command footer from its config file (`review.approve`, `review.commands`)
+  and no longer has `--approve-block`, `--approve-min-score`, `--approve-withdraw` or `--commands`.
+  The console handles both: it writes those keys into each job's config for v0.9.0 or later and passes
+  the flags to older releases. It learns the release from the Executor's image tag, or by running the
+  local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
+  current, so pin a release tag when the Executor runs anything older than v0.9.0.
 - **v0.6.1 or later is recommended.** 0.6.0 brought security fixes (see the
   code-review-bot advisories):
   - no GitLab quick actions or mentions in what the bot posts;
@@ -183,7 +190,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.8.0 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.9.0 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }

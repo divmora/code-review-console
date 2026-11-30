@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"sort"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -16,11 +18,46 @@ type Local struct {
 	Binary string
 	// Pass lists env var names copied from the console's environment.
 	Pass []string
+
+	versionMu sync.Mutex
+	version   string
+}
+
+// Version is the local binary's release, from "codereview version". A
+// successful answer is kept for the life of the executor (the binary is
+// read again when the executor settings change); "" when it can't be read,
+// which counts as current and is asked again next time.
+func (l *Local) Version(ctx context.Context) string {
+	l.versionMu.Lock()
+	defer l.versionMu.Unlock()
+	if l.version != "" {
+		return l.version
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, l.Binary, "version")
+	cmd.Env = baseEnv()
+	cmd.Dir = os.TempDir()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = time.Second
+	if out, err := cmd.Output(); err == nil {
+		l.version = strings.TrimSpace(string(out))
+	}
+	return l.version
 }
 
 func (l *Local) Name() string { return "local" }
 
 func (l *Local) Run(ctx context.Context, t Task) (*Result, error) {
+	if t.CLIVersion == "" && needsVersion(t) {
+		t.CLIVersion = l.Version(ctx)
+	}
 	args, err := Args(t)
 	if err != nil {
 		return nil, err

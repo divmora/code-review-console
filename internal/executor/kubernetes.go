@@ -223,6 +223,9 @@ func jobName(id string) string {
 }
 
 func (k *Kubernetes) Run(ctx context.Context, t Task) (*Result, error) {
+	if t.CLIVersion == "" {
+		t.CLIVersion = ImageVersion(k.cfg.Image)
+	}
 	args, err := Args(t)
 	if err != nil {
 		return nil, err

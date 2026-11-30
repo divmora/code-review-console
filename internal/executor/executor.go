@@ -13,6 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/divmora/code-review-console/internal/config"
 )
 
 // Task is one CLI invocation.
@@ -39,6 +43,11 @@ type Task struct {
 	ConfigYAML []byte
 	// Env holds secrets and settings for the job (tokens, provider keys).
 	Env map[string]string
+	// CLIVersion is the code-review-bot release that runs the task. The
+	// executor sets it (the image tag, or the local binary's version); it
+	// decides how the approval rule and the command footer are passed.
+	// Empty or not a release (latest, a digest, a dev build): current.
+	CLIVersion string
 }
 
 // Result is what a run produced.
@@ -99,6 +108,30 @@ type Approval struct {
 	Withdraw bool
 }
 
+// policyInConfig reports whether the CLI takes the approval rule and the
+// command footer from its config (0.9.0 and later) rather than as flags.
+func policyInConfig(t Task) bool {
+	ok, _ := config.CLIAtLeast(t.CLIVersion, config.ConfigPolicyCLIVersion)
+	return ok
+}
+
+// needsVersion reports whether the CLI release changes how t is passed:
+// only a review with an approval rule or the command footer.
+func needsVersion(t Task) bool {
+	return t.Kind == "review" && (t.Approval != nil || t.Commands)
+}
+
+// ImageVersion is the tag of an image reference ("0.9.0" for
+// "ghcr.io/divmora/code-review-bot:0.9.0@sha256:..."), or "" without one.
+func ImageVersion(image string) string {
+	ref, _, _ := strings.Cut(image, "@")
+	i := strings.LastIndex(ref, ":")
+	if i < 0 || strings.Contains(ref[i:], "/") {
+		return ""
+	}
+	return ref[i+1:]
+}
+
 func firstNonEmpty(v, def string) string {
 	if v == "" {
 		return def
@@ -126,7 +159,8 @@ func Args(t Task) ([]string, error) {
 		if t.Auto {
 			args = append(args, "--auto")
 		}
-		if t.Commands {
+		inConfig := policyInConfig(t)
+		if t.Commands && !inConfig {
 			args = append(args, "--commands")
 		}
 		if t.ScoreLabels {
@@ -136,10 +170,14 @@ func Args(t Task) ([]string, error) {
 			args = append(args, "--commit-status")
 		}
 		if a := t.Approval; a != nil {
-			args = append(args, "--approve", "--approve-block", firstNonEmpty(a.Block, "none"), "--approve-min-score", strconv.Itoa(a.MinScore))
-			// Always explicit: the CLI's default changed to on in 0.6, so
-			// "leave it" must say =false (older CLIs accept that too).
-			args = append(args, "--approve-withdraw="+strconv.FormatBool(a.Withdraw))
+			args = append(args, "--approve")
+			// 0.9.0 and later read the rule from review.approve (see Env).
+			if !inConfig {
+				args = append(args, "--approve-block", firstNonEmpty(a.Block, "none"), "--approve-min-score", strconv.Itoa(a.MinScore))
+				// Always explicit: the CLI's default changed to on in 0.6, so
+				// "leave it" must say =false (older CLIs accept that too).
+				args = append(args, "--approve-withdraw="+strconv.FormatBool(a.Withdraw))
+			}
 		}
 		return args, nil
 	case "diagram":
@@ -175,8 +213,12 @@ func Env(t Task) (map[string]string, error) {
 	for k, v := range t.Env {
 		env[k] = v
 	}
-	if len(t.ConfigYAML) > 0 {
-		env["CODEREVIEW_CONFIG_YAML"] = string(t.ConfigYAML)
+	cfg, err := reviewPolicy(t)
+	if err != nil {
+		return nil, err
+	}
+	if len(cfg) > 0 {
+		env["CODEREVIEW_CONFIG_YAML"] = string(cfg)
 	}
 	if t.Overrides != nil {
 		b, err := json.Marshal(t.Overrides)
@@ -355,4 +397,38 @@ func PassthroughNames(extra ...string) []string {
 		}
 	}
 	return out
+}
+
+// reviewPolicy is the job config, with the approval rule and the command
+// footer added under review: for a review run by CLI 0.9.0 or later, which
+// takes them from the config instead of flags. Every field of the rule is
+// written, so the CLI's own defaults never decide.
+func reviewPolicy(t Task) ([]byte, error) {
+	if t.Kind != "review" || (t.Approval == nil && !t.Commands) || !policyInConfig(t) {
+		return t.ConfigYAML, nil
+	}
+	doc := map[string]any{}
+	if err := yaml.Unmarshal(t.ConfigYAML, &doc); err != nil {
+		return nil, fmt.Errorf("job config: %w", err)
+	}
+	if doc == nil {
+		doc = map[string]any{}
+	}
+	review, _ := doc["review"].(map[string]any)
+	if review == nil {
+		review = map[string]any{}
+	}
+	if a := t.Approval; a != nil {
+		review["approve"] = map[string]any{
+			"enabled":   true,
+			"block":     firstNonEmpty(a.Block, "none"),
+			"min_score": a.MinScore,
+			"withdraw":  a.Withdraw,
+		}
+	}
+	if t.Commands {
+		review["commands"] = true
+	}
+	doc["review"] = review
+	return yaml.Marshal(doc)
 }

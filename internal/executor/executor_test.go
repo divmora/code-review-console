@@ -11,7 +11,7 @@ import (
 )
 
 func TestArgsAndEnv(t *testing.T) {
-	args, err := Args(Task{Kind: "review", URL: "https://github.com/o/r/pull/1", Post: true, Full: true, Commands: true})
+	args, err := Args(Task{Kind: "review", URL: "https://github.com/o/r/pull/1", Post: true, Full: true, Commands: true, CLIVersion: "0.8.0"})
 	if err != nil || strings.Join(args, " ") != "review https://github.com/o/r/pull/1 --format json --post --full --commands" {
 		t.Errorf("review args = %v %v", args, err)
 	}
@@ -163,11 +163,11 @@ func TestArgsPostingFlags(t *testing.T) {
 }
 
 func TestArgsApproval(t *testing.T) {
-	args, _ := Args(Task{Kind: "review", URL: "u", Post: true, Approval: &Approval{Block: "major", MinScore: 80, Withdraw: true}})
+	args, _ := Args(Task{Kind: "review", URL: "u", Post: true, Approval: &Approval{Block: "major", MinScore: 80, Withdraw: true}, CLIVersion: "0.8.0"})
 	if got := strings.Join(args, " "); !strings.Contains(got, "--approve --approve-block major --approve-min-score 80 --approve-withdraw=true") {
 		t.Errorf("approval flags: %s", got)
 	}
-	args, _ = Args(Task{Kind: "review", URL: "u", Post: true, Approval: &Approval{}})
+	args, _ = Args(Task{Kind: "review", URL: "u", Post: true, Approval: &Approval{}, CLIVersion: "0.8.0"})
 	if got := strings.Join(args, " "); !strings.Contains(got, "--approve-block none --approve-min-score 0 --approve-withdraw=false") {
 		t.Errorf("approve whatever was found, without withdrawing (explicit: the CLI's default is on): %s", got)
 	}

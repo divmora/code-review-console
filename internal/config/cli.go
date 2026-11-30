@@ -24,6 +24,14 @@ const DiagramCLIVersion = "0.7.0"
 // override). Older CLIs reject the key, like "diagram".
 const LabelsCLIVersion = "0.8.0"
 
+// ConfigPolicyCLIVersion is the first CLI that takes the approval rule and
+// the @bot command footer from its config file (review.approve,
+// review.commands) and no longer has --approve-block, --approve-min-score,
+// --approve-withdraw or --commands. The executor writes the config keys
+// for this release and later and passes the flags to older ones (issue
+// #170).
+const ConfigPolicyCLIVersion = "0.9.0"
+
 // CLIAtLeast reports whether v is at least min. known is false for
 // versions that are not a release (development builds, latest, digests).
 func CLIAtLeast(v, min string) (ok, known bool) {
