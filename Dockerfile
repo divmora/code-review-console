@@ -6,12 +6,16 @@
 FROM ghcr.io/divmora/code-review-bot:0.9.0 AS bot
 
 # The admin UI (web/) is built here and embedded by the Go build below.
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS web
+# pnpm is the release package.json pins in packageManager (Node 25 and
+# later no longer ship Corepack); pnpm-workspace.yaml allows esbuild's
+# install script and nothing else.
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS web
 WORKDIR /src/web
-COPY web/package.json web/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN npm install -g --no-audit --no-fund --allow-scripts=pnpm "$(node -p "require('./package.json').packageManager")" \
+ && pnpm install --frozen-lockfile
 COPY web/ ./
-RUN npm run build
+RUN pnpm run build
 
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS builder
 ARG TARGETOS

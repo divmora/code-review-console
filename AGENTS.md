@@ -98,10 +98,10 @@ Changing this contract means changing the bot's CLI too; keep them in step.
 ## Admin UI
 
 React + TypeScript + Vite, styled with **Tailwind CSS v4 and shadcn/ui** (Radix primitives, Lucide
-icons). Change `web/src` and run `make web` to see it in a local build; commit only `web/`
+icons), built with Node.js 26 and pnpm (the release `web/package.json` pins in `packageManager`; `web/pnpm-workspace.yaml` allows only esbuild's install script). Change `web/src` and run `make web` to see it in a local build; commit only `web/`
 (`internal/admin/ui` is ignored, except `.keep`, which `web/public/.keep` restores on each build).
 
-- `web/src/components/ui/` holds shadcn components (`npx shadcn@<pinned> add <name>`). After adding
+- `web/src/components/ui/` holds shadcn components (`pnpm dlx shadcn@<pinned> add <name>`). After adding
   one, check its imports: utilities come from `@/lib/utils`. The CLI has written `from "cn"` and
   installed an unrelated npm package by that name.
 - Shared pieces live in `web/src/ui.tsx`: `Panel` (table card), `SidePanel` (editors and details),

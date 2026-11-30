@@ -16,6 +16,7 @@ jobs:
     uses: divmora/.github/.github/workflows/go-ci.yml@main
     with:
       go-version: '1.27'
-      node-version: '24'
-      node-cache-dependency-path: web/package-lock.json
-      pre-build-command: make web
+      node-version: '26'
+      # pnpm, the release web/package.json pins (Node 26 has no Corepack).
+      # No npm cache: the shared workflow caches only npm.
+      pre-build-command: npm install -g --allow-scripts=pnpm "$(node -p "require('./web/package.json').packageManager")" && make web
