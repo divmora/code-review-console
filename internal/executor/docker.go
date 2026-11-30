@@ -26,6 +26,9 @@ func (d *Docker) Name() string { return "docker" }
 var safeName = regexp.MustCompile(`[^a-zA-Z0-9_.-]`)
 
 func (d *Docker) Run(ctx context.Context, t Task) (*Result, error) {
+	if t.CLIVersion == "" {
+		t.CLIVersion = ImageVersion(d.Image)
+	}
 	args, err := Args(t)
 	if err != nil {
 		return nil, err
