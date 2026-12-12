@@ -105,7 +105,10 @@ type Approval struct {
 	// Block is the lowest severity that blocks approval, or "none".
 	Block    string
 	MinScore int
-	Withdraw bool
+	// MinSecurityScore also needs the security score at least this high
+	// (0: off). Only code-review-bot 0.10.0 and later take it.
+	MinSecurityScore int
+	Withdraw         bool
 }
 
 // policyInConfig reports whether the CLI takes the approval rule and the
@@ -419,12 +422,18 @@ func reviewPolicy(t Task) ([]byte, error) {
 		review = map[string]any{}
 	}
 	if a := t.Approval; a != nil {
-		review["approve"] = map[string]any{
+		approve := map[string]any{
 			"enabled":   true,
 			"block":     firstNonEmpty(a.Block, "none"),
 			"min_score": a.MinScore,
 			"withdraw":  a.Withdraw,
 		}
+		// 0.10.0 added the security score check (default 50); older
+		// releases ignore it in reviews but reject it in config validate.
+		if ok, _ := config.CLIAtLeast(t.CLIVersion, config.SecurityScoreCLIVersion); ok {
+			approve["min_security_score"] = a.MinSecurityScore
+		}
+		review["approve"] = approve
 	}
 	if t.Commands {
 		review["commands"] = true

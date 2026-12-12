@@ -34,7 +34,7 @@ func TestReviewJobApproval(t *testing.T) {
 		defer fx.mu.Unlock()
 		return fx.tasks[len(fx.tasks)-1]
 	}
-	if a := run("grp/app", 1).Approval; a == nil || *a != (executor.Approval{Block: "minor", MinScore: 75, Withdraw: false}) {
+	if a := run("grp/app", 1).Approval; a == nil || *a != (executor.Approval{Block: "minor", MinScore: 75, MinSecurityScore: settings.DefaultApproveMinSecurityScore, Withdraw: false}) {
 		t.Errorf("the settings' rule: %+v", a)
 	}
 	if _, err := st.CreateRule(ctx, store.Rule{Platform: "gitlab", Host: "127.0.0.1:1", Pattern: "grp/payments", Approve: &off}, "a@x"); err != nil {

@@ -137,18 +137,35 @@ func (s Settings) Access() string {
 // CLI's defaults). Defaults is review.defaults: a repository config
 // applied under each repository's .codereview.yaml.
 type Engine struct {
-	Concurrency      int            `json:"concurrency,omitempty" yaml:"concurrency,omitempty"`
-	BatchTokens      int            `json:"batch_tokens,omitempty" yaml:"batch_tokens,omitempty"`
-	MaxFiles         int            `json:"max_files,omitempty" yaml:"max_files,omitempty"`
-	FullFileMaxLines int            `json:"full_file_max_lines,omitempty" yaml:"full_file_max_lines,omitempty"`
-	ContextLines     int            `json:"context_lines,omitempty" yaml:"context_lines,omitempty"`
-	Passes           int            `json:"passes,omitempty" yaml:"passes,omitempty"`
-	Verify           *bool          `json:"verify,omitempty" yaml:"verify,omitempty"`
-	VerifyModel      string         `json:"verify_model,omitempty" yaml:"verify_model,omitempty"`
-	VerifyCanDrop    string         `json:"verify_can_drop,omitempty" yaml:"verify_can_drop,omitempty"`
-	VerifyCanAdd     bool           `json:"verify_can_add,omitempty" yaml:"verify_can_add,omitempty"`
-	RepoConfigFile   string         `json:"repo_config_file,omitempty" yaml:"repo_config_file,omitempty"`
-	Defaults         map[string]any `json:"defaults,omitempty" yaml:"defaults,omitempty"`
+	Concurrency      int    `json:"concurrency,omitempty" yaml:"concurrency,omitempty"`
+	BatchTokens      int    `json:"batch_tokens,omitempty" yaml:"batch_tokens,omitempty"`
+	MaxFiles         int    `json:"max_files,omitempty" yaml:"max_files,omitempty"`
+	FullFileMaxLines int    `json:"full_file_max_lines,omitempty" yaml:"full_file_max_lines,omitempty"`
+	ContextLines     int    `json:"context_lines,omitempty" yaml:"context_lines,omitempty"`
+	Passes           int    `json:"passes,omitempty" yaml:"passes,omitempty"`
+	Verify           *bool  `json:"verify,omitempty" yaml:"verify,omitempty"`
+	VerifyModel      string `json:"verify_model,omitempty" yaml:"verify_model,omitempty"`
+	VerifyCanDrop    string `json:"verify_can_drop,omitempty" yaml:"verify_can_drop,omitempty"`
+	VerifyCanAdd     bool   `json:"verify_can_add,omitempty" yaml:"verify_can_add,omitempty"`
+	RepoConfigFile   string `json:"repo_config_file,omitempty" yaml:"repo_config_file,omitempty"`
+	// CrossFile is review.cross_file (code-review-bot 0.10.0): call sites
+	// and definitions from other files, found with git grep in a checkout
+	// of the PR. Nil: the CLI's default.
+	CrossFile *CrossFile     `json:"cross_file,omitempty" yaml:"cross_file,omitempty"`
+	Defaults  map[string]any `json:"defaults,omitempty" yaml:"defaults,omitempty"`
+}
+
+// CrossFile is the CLI's review.cross_file (zero values: its defaults).
+type CrossFile struct {
+	Enabled      *bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+	MaxSymbols   int   `json:"max_symbols,omitempty" yaml:"max_symbols,omitempty"`
+	MaxCallSites int   `json:"max_call_sites,omitempty" yaml:"max_call_sites,omitempty"`
+	MaxTokens    int   `json:"max_tokens,omitempty" yaml:"max_tokens,omitempty"`
+}
+
+// Empty reports whether no field is set.
+func (c *CrossFile) Empty() bool {
+	return c == nil || (c.Enabled == nil && c.MaxSymbols == 0 && c.MaxCallSites == 0 && c.MaxTokens == 0)
 }
 
 // Map is the engine settings as the CLI's review: section.
@@ -162,7 +179,7 @@ func (e Engine) Map() map[string]any {
 // engineKeys are the review: keys the CLI knows; defaultKeys the keys of
 // review.defaults (a repository config).
 var (
-	engineKeys  = []string{"concurrency", "batch_tokens", "max_files", "full_file_max_lines", "context_lines", "passes", "verify", "verify_model", "verify_can_drop", "verify_can_add", "repo_config_file", "defaults"}
+	engineKeys  = []string{"concurrency", "batch_tokens", "max_files", "full_file_max_lines", "context_lines", "passes", "verify", "verify_model", "verify_can_drop", "verify_can_add", "repo_config_file", "cross_file", "defaults"}
 	defaultKeys = map[string]bool{
 		"profile": true, "learnings": true, "instructions": true, "path_instructions": true, "path_filters": true,
 		"max_comments": true, "min_severity": true, "language": true, "poem": true, "auto_review": true, "guidelines": true,
@@ -365,6 +382,15 @@ func (e Engine) Validate(profiles map[string]bool) error {
 	} {
 		if v[0] < v[1] || v[0] > v[2] {
 			return fmt.Errorf("%s must be between %d and %d (0 = the CLI's default)", name, v[1], v[2])
+		}
+	}
+	if c := e.CrossFile; c != nil {
+		for name, v := range map[string][3]int{
+			"cross-file symbols": {c.MaxSymbols, 0, 200}, "cross-file call sites": {c.MaxCallSites, 0, 50}, "cross-file tokens": {c.MaxTokens, 0, 200_000},
+		} {
+			if v[0] < v[1] || v[0] > v[2] {
+				return fmt.Errorf("%s must be between %d and %d (0 = the CLI's default)", name, v[1], v[2])
+			}
 		}
 	}
 	switch e.VerifyCanDrop {
@@ -574,6 +600,9 @@ func clean(s Settings) Settings {
 	e.VerifyModel, e.VerifyCanDrop, e.RepoConfigFile = strings.TrimSpace(e.VerifyModel), strings.TrimSpace(e.VerifyCanDrop), strings.TrimSpace(e.RepoConfigFile)
 	if len(e.Defaults) == 0 {
 		e.Defaults = nil
+	}
+	if e.CrossFile.Empty() {
+		e.CrossFile = nil
 	}
 	return s.Effective()
 }

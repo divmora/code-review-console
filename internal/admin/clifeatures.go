@@ -6,7 +6,27 @@ import (
 	"strings"
 
 	"github.com/divmora/code-review-console/internal/config"
+	"github.com/divmora/code-review-console/internal/tuning"
 )
+
+// checkEngineCLI refuses review engine settings that need a newer CLI:
+// cross-file context (review.cross_file) needs 0.10.0. Older releases
+// ignore the key in reviews but fail "console check-config".
+func (a *Admin) checkEngineCLI(ctx context.Context, e tuning.Engine) error {
+	if e.CrossFile.Empty() {
+		return nil
+	}
+	return a.requireCLI(ctx, cliNeed{"cross-file context", config.CrossFileCLIVersion})
+}
+
+// checkModelCLI refuses a model profile's max_tokens_cap (0.10.0) while
+// the Executor runs an older release.
+func (a *Admin) checkModelCLI(ctx context.Context, m config.ModelProfile) error {
+	if _, ok := m["max_tokens_cap"]; !ok {
+		return nil
+	}
+	return a.requireCLI(ctx, cliNeed{"max_tokens_cap", config.MaxTokensCapCLIVersion})
+}
 
 // checkCLIFeatures refuses review settings the Executor's code-review-bot
 // release can't take: older CLIs reject override keys they don't know, so
@@ -14,17 +34,24 @@ import (
 // (issue #162) 0.8.0. Unknown versions (the local executor, latest, a
 // digest) are allowed.
 func (a *Admin) checkCLIFeatures(ctx context.Context, o *config.Overrides) error {
-	if o == nil || a.Executor == nil {
+	if o == nil {
 		return nil
 	}
-	var need []struct{ what, min string }
+	var need []cliNeed
 	if o.Diagram != nil {
-		need = append(need, struct{ what, min string }{"flow diagrams", config.DiagramCLIVersion})
+		need = append(need, cliNeed{"flow diagrams", config.DiagramCLIVersion})
 	}
 	if !o.Labels.Empty() {
-		need = append(need, struct{ what, min string }{"labels", config.LabelsCLIVersion})
+		need = append(need, cliNeed{"labels", config.LabelsCLIVersion})
 	}
-	if len(need) == 0 {
+	return a.requireCLI(ctx, need...)
+}
+
+type cliNeed = struct{ what, min string }
+
+// requireCLI refuses a setting the Executor's release is too old for.
+func (a *Admin) requireCLI(ctx context.Context, need ...cliNeed) error {
+	if len(need) == 0 || a.Executor == nil {
 		return nil
 	}
 	st, _, err := a.Executor.Get(ctx)

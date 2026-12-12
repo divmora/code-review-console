@@ -37,6 +37,10 @@ func (a *Admin) apiPutModel(w http.ResponseWriter, r *http.Request, s *store.Ses
 	if !decode(w, r, &req) {
 		return
 	}
+	if err := a.checkModelCLI(r.Context(), req.Config); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	if err := a.models().Put(r.Context(), r.PathValue("name"), req.Config, s.Email); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return

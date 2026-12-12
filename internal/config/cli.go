@@ -32,6 +32,21 @@ const LabelsCLIVersion = "0.8.0"
 // #170).
 const ConfigPolicyCLIVersion = "0.9.0"
 
+// SecurityScoreCLIVersion is the first CLI that also checks the security
+// score before approving (review.approve.min_security_score, default 50),
+// takes review.cross_file and a model profile's max_tokens_cap, and reports
+// truncated, llm_calls, score_basis, severity_mix and cross_file in its
+// result.
+const SecurityScoreCLIVersion = "0.10.0"
+
+// CrossFileCLIVersion is the first CLI with cross-file context
+// (review.cross_file).
+const CrossFileCLIVersion = SecurityScoreCLIVersion
+
+// MaxTokensCapCLIVersion is the first CLI that retries an answer cut off at
+// max_tokens, up to a model profile's max_tokens_cap.
+const MaxTokensCapCLIVersion = SecurityScoreCLIVersion
+
 // CLIAtLeast reports whether v is at least min. known is false for
 // versions that are not a release (development builds, latest, digests).
 func CLIAtLeast(v, min string) (ok, known bool) {

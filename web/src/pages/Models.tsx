@@ -28,13 +28,16 @@ const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String
 
 // Fields the form edits; any other keys of a profile are kept as they are.
 const formKeys = ["provider", "model", "api_key_env", "base_url", "region", "timeout"] as const;
-type Form = Record<(typeof formKeys)[number], string> & { name: string };
+// Whole-number fields; empty removes the key (the CLI's default).
+const numKeys = ["max_tokens", "max_tokens_cap"] as const;
+type Form = Record<(typeof formKeys)[number] | (typeof numKeys)[number], string> & { name: string };
 
 function ProfileForm({ profile, providers, onSaved, onCancel }: { profile: Profile | null; providers: string[]; onSaved: (v: View) => void; onCancel: () => void }) {
   const toast = useToast();
   const init = (): Form => {
     const c = profile?.config ?? {};
-    return { name: profile?.name ?? "", provider: str(c.provider) || "anthropic", model: str(c.model), api_key_env: str(c.api_key_env), base_url: str(c.base_url), region: str(c.region), timeout: str(c.timeout) };
+    return { name: profile?.name ?? "", provider: str(c.provider) || "anthropic", model: str(c.model), api_key_env: str(c.api_key_env), base_url: str(c.base_url), region: str(c.region), timeout: str(c.timeout),
+      max_tokens: str(c.max_tokens), max_tokens_cap: str(c.max_tokens_cap) };
   };
   const [f, setF] = useState<Form>(init);
   const [busy, setBusy] = useState(false);
@@ -42,6 +45,11 @@ function ProfileForm({ profile, providers, onSaved, onCancel }: { profile: Profi
   const save = async () => {
     const cfg: Config = { ...(profile?.config ?? {}) };
     for (const k of formKeys) cfg[k] = f[k].trim();
+    for (const k of numKeys) {
+      const n = f[k].trim();
+      if (n === "") delete cfg[k];
+      else cfg[k] = Number(n);
+    }
     setBusy(true);
     try {
       onSaved(await put<View>("/admin/api/models/" + encodeURIComponent(f.name.trim()), { config: cfg }));
@@ -82,6 +90,12 @@ function ProfileForm({ profile, providers, onSaved, onCancel }: { profile: Profi
         )}
         <Field label="Timeout (optional)" hint={<Sub>Per request, e.g. 2m or 10m for slow local models.</Sub>}>
           <Input value={f.timeout} onChange={set("timeout")} placeholder="default" />
+        </Field>
+        <Field label="Output tokens (optional)" hint={<Sub>max_tokens: the longest answer per call. Empty: the CLI's default.</Sub>}>
+          <Input type="number" min={1} value={f.max_tokens} onChange={set("max_tokens")} placeholder="default" />
+        </Field>
+        <Field label="Output tokens on retry, up to (optional)" hint={<Sub>max_tokens_cap: an answer cut off at its limit is asked again with twice the limit, up to this. Empty: twice the output tokens; the same number turns retries off. Needs code-review-bot 0.10.0 or later.</Sub>}>
+          <Input type="number" min={1} value={f.max_tokens_cap} onChange={set("max_tokens_cap")} placeholder="2 × output tokens" />
         </Field>
       </FormGrid>
       <div className="flex gap-2">

@@ -7,6 +7,7 @@ import { useQueryState } from "../urlstate";
 import { ExplainedError, type Explanation } from "../hosterr";
 import { ago, fmtDur, fmtNum, fmtDateTime, utcTitle } from "../format";
 import { Empty, errMsg, Locked, NativeSelect, Note, Panel, SidePanel, StateBadge, Sub, Toolbar, useFeature, useMe, useToast } from "../ui";
+import { RunInfo, ScoreBases } from "../reviewinfo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -154,6 +155,8 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
               ))}
             </div>
           )}
+          <ScoreBases r={r} />
+          <RunInfo r={r} />
         </>
       ) : (
         !d.error && !ex && <p className="text-muted-foreground">{d.note || "No review result stored for this job."}</p>
