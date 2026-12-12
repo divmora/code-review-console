@@ -102,13 +102,14 @@ func (m *Memory) CreateRepo(_ context.Context, platform, host, path, mode string
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	r := m.find(platform, host, path)
-	if r == nil {
-		m.nextID++
-		p, h, pa := store.RepoKey(platform, host, path)
-		r = &store.Repo{ID: m.nextID, Platform: p, Host: h, Path: pa, FirstSeen: time.Now()}
-		m.repos[r.ID] = r
+	if r := m.find(platform, host, path); r != nil {
+		c := *r
+		return &c, store.ErrDuplicate
 	}
+	m.nextID++
+	p, h, pa := store.RepoKey(platform, host, path)
+	r := &store.Repo{ID: m.nextID, Platform: p, Host: h, Path: pa, FirstSeen: time.Now()}
+	m.repos[r.ID] = r
 	r.Mode, r.UpdatedBy, r.UpdatedAt = mode, actor, time.Now()
 	m.addAudit(actor, "repo.create", r.Platform+":"+r.Host+"/"+r.Path, map[string]any{"mode": mode})
 	c := *r

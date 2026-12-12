@@ -282,6 +282,26 @@ func TestLoginAndManageRepos(t *testing.T) {
 	if code, _ := e.do(t, "POST", "/admin/api/repos", csrf, map[string]any{"platform": "gitlab", "host": "gitlab.example.com", "path": "g/sub/p", "mode": "enabled"}); code != 201 {
 		t.Errorf("create: %d", code)
 	}
+	// Adding it again, even with another case or mode, changes nothing
+	// and says it is already listed (issue #181).
+	if code, body := e.do(t, "POST", "/admin/api/repos", csrf, map[string]any{"platform": "gitlab", "host": "gitlab.example.com", "path": "G/Sub/P", "mode": "disabled"}); code != http.StatusConflict ||
+		!bytes.Contains(body, []byte(`"error":"g/sub/p is already listed (Enabled)"`)) || !bytes.Contains(body, []byte(`"mode":"enabled"`)) {
+		t.Errorf("re-add: %d %s", code, body)
+	}
+	if r, _ := e.st.FindRepo(context.Background(), "gitlab", "gitlab.example.com", "g/sub/p"); r == nil || r.Mode != store.ModeEnabled {
+		t.Errorf("re-add changed the repository: %+v", r)
+	}
+	if entries, _ := e.st.ListAudit(context.Background(), 100); func() int {
+		n := 0
+		for _, a := range entries {
+			if a.Action == "repo.create" && strings.HasSuffix(a.Target, "g/sub/p") {
+				n++
+			}
+		}
+		return n
+	}() != 1 {
+		t.Errorf("re-add must not be audited as another repo.create")
+	}
 	if code, _ := e.do(t, "POST", "/admin/api/repos", csrf, map[string]any{"platform": "github", "path": "../etc"}); code != 400 {
 		t.Errorf("bad path should be rejected: %d", code)
 	}

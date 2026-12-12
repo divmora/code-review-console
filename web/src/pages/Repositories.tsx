@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Ellipsis, FolderPlus, KeyRound, LayoutDashboard, Plus, Search, Settings2 } from "lucide-react";
 import type { Dashboard } from "./Dashboards";
-import { del, get, post, put } from "../api";
+import { APIError, del, get, post, put } from "../api";
 import { ago } from "../format";
 import type { Access, Overrides, Repo } from "../types";
 import { Chips, Empty, errMsg, Field, FormGrid, NativeSelect, Note, Panel, SettingsEditor, settingsChips, SidePanel, StateBadge, Sub, Toolbar, useConfirm, useFeature, useMe, useToast } from "../ui";
@@ -34,6 +34,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 type Mode = Repo["mode"];
+
+// modeName is a reviews mode as the Add dialog's select names it.
+const modeName = (m: Mode) => (m === "enabled" ? "Enabled" : m === "disabled" ? "Disabled" : "Inherit from rules");
 
 // groupOf is the group or owner a repository is in ("acme/platform" for
 // "acme/platform/api"); "" for a repository at the top level.
@@ -194,6 +197,13 @@ export default function Repositories() {
   const [editing, setEditing] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({ platform: "github", host: "", path: "", mode: "enabled" });
+  // listed is the repository Add found already listed: it is left as it
+  // is, and the dialog offers to open it instead (issue #181).
+  const [listed, setListed] = useState<Repo | null>(null);
+  const setField = (f: Partial<typeof form>) => {
+    setForm({ ...form, ...f });
+    setListed(null);
+  };
 
   const load = () => get<Repo[]>("/admin/api/repos").then(setRepos).catch((e) => toast(errMsg(e), true));
   useEffect(() => {
@@ -244,7 +254,23 @@ export default function Repositories() {
         setAdding(false);
         toast("Added " + r.path);
       })
-      .catch((e) => toast(errMsg(e), true));
+      .catch((e) => {
+        if (e instanceof APIError && e.status === 409 && e.data?.repo) {
+          const r: Repo = e.data.repo;
+          setRepos((rs) => (rs || []).map((x) => (x.id === r.id ? r : x)).concat((rs || []).some((x) => x.id === r.id) ? [] : [r]));
+          setListed(r);
+          return;
+        }
+        toast(errMsg(e), true);
+      });
+  // openListed closes Add and opens the repository it found listed.
+  const openListed = () => {
+    if (!listed) return;
+    setAdding(false);
+    setListed(null);
+    setForm({ ...form, path: "" });
+    setEditing(listed.id);
+  };
   // remove says what Remove loses and whether the repository is still
   // reviewed afterwards, offering Disable when it would be (issue #180).
   const remove = async (r: Repo) => {
@@ -529,7 +555,13 @@ export default function Repositories() {
         )}
       </SidePanel>
 
-      <Dialog open={adding} onOpenChange={setAdding}>
+      <Dialog
+        open={adding}
+        onOpenChange={(o) => {
+          setAdding(o);
+          if (!o) setListed(null);
+        }}
+      >
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Add repository</DialogTitle>
@@ -537,30 +569,39 @@ export default function Repositories() {
           </DialogHeader>
           <FormGrid className="lg:grid-cols-2">
             <Field label="Platform">
-              <NativeSelect value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })}>
+              <NativeSelect value={form.platform} onChange={(e) => setField({ platform: e.target.value })}>
                 <option value="github">GitHub</option>
                 <option value="gitlab">GitLab</option>
               </NativeSelect>
             </Field>
             <Field label="Host">
-              <Input placeholder="github.com" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} />
+              <Input placeholder="github.com" value={form.host} onChange={(e) => setField({ host: e.target.value })} />
             </Field>
             <Field label="Repository path" className="sm:col-span-2">
-              <Input placeholder="owner/repo or group/sub/project" value={form.path} onChange={(e) => setForm({ ...form, path: e.target.value })} />
+              <Input placeholder="owner/repo or group/sub/project" value={form.path} onChange={(e) => setField({ path: e.target.value })} />
             </Field>
             <Field label="Reviews">
-              <NativeSelect value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}>
+              <NativeSelect value={form.mode} onChange={(e) => setField({ mode: e.target.value })}>
                 <option value="enabled">Enabled</option>
                 <option value="disabled">Disabled</option>
                 <option value="inherit">Inherit from rules</option>
               </NativeSelect>
             </Field>
           </FormGrid>
+          {listed && (
+            <p role="status" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
+              <strong>{listed.path}</strong> is already listed ({modeName(listed.mode)}). Nothing was changed.{" "}
+              <button type="button" className="font-medium underline underline-offset-2" onClick={openListed}>
+                Open it
+              </button>{" "}
+              to change its settings.
+            </p>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setAdding(false)}>
               Cancel
             </Button>
-            <Button onClick={add}>Add</Button>
+            {listed ? <Button onClick={openListed}>Open {listed.path}</Button> : <Button onClick={add}>Add</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>

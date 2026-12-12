@@ -420,11 +420,36 @@ func (a *Admin) apiCreateRepo(w http.ResponseWriter, r *http.Request, s *store.S
 		return
 	}
 	repo, err := a.store.CreateRepo(r.Context(), req.Platform, req.Host, req.Path, req.Mode, s.Email)
+	if errors.Is(err, store.ErrDuplicate) && repo != nil {
+		// Already listed: change nothing, and give the dialog the
+		// repository so it can offer to open it (issue #181).
+		v, err := a.view(r.Context(), []store.Repo{*repo})
+		if err != nil {
+			a.serverError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": repo.Path + " is already listed (" + modeLabel(repo.Mode) + ")",
+			"repo":  v[0],
+		})
+		return
+	}
 	if err != nil {
 		a.serverError(w, err)
 		return
 	}
 	a.writeRepo(w, r, http.StatusCreated, repo)
+}
+
+// modeLabel is a repository's reviews mode as the Repositories page shows it.
+func modeLabel(mode string) string {
+	switch mode {
+	case store.ModeEnabled:
+		return "Enabled"
+	case store.ModeDisabled:
+		return "Disabled"
+	}
+	return "Inherit from rules"
 }
 
 type updateReq struct {

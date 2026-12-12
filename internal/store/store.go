@@ -547,6 +547,8 @@ type Store interface {
 	TouchRepo(ctx context.Context, platform, host, path string) (*Repo, error)
 	FindRepo(ctx context.Context, platform, host, path string) (*Repo, error)
 	ListRepos(ctx context.Context) ([]Repo, error)
+	// CreateRepo adds a repository. One that is already listed is left
+	// unchanged: it is returned with ErrDuplicate.
 	CreateRepo(ctx context.Context, platform, host, path, mode string, actor string) (*Repo, error)
 	UpdateRepo(ctx context.Context, id int64, mode string, settings config.Overrides, actor string) (*Repo, error)
 	DeleteRepo(ctx context.Context, id int64, actor string) error
@@ -1222,10 +1224,19 @@ func (p *Postgres) CreateRepo(ctx context.Context, platform, host, path, mode st
 		return nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	// A repository that is already listed is left as it is (issue #181):
+	// adding it again must not change its mode behind a "created" entry.
 	r, err := scanRepo(tx.QueryRow(ctx, `
 		INSERT INTO repos (platform, host, path, mode, updated_by) VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (platform, host, path) DO UPDATE SET mode = EXCLUDED.mode, updated_by = EXCLUDED.updated_by, updated_at = now()
+		ON CONFLICT (platform, host, path) DO NOTHING
 		RETURNING `+repoCols, platform, host, path, mode, actor))
+	if errors.Is(err, ErrNotFound) {
+		existing, err := scanRepo(tx.QueryRow(ctx, `SELECT `+repoCols+` FROM repos WHERE platform=$1 AND host=$2 AND path=$3`, platform, host, path))
+		if err != nil {
+			return nil, err
+		}
+		return existing, ErrDuplicate
+	}
 	if err != nil {
 		return nil, err
 	}
