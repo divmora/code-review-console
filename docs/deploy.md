@@ -28,13 +28,29 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   diagrams** (a review setting, and `@bot diagram`) need v0.7.0 or later. Older CLIs reject these
   settings, so the admin panel refuses them while the Executor runs an older release, and the console
   sends them only when they're set.
-- **v0.9.0, which the console image bundles, changed how the approval rule is passed.** It reads
+- **v0.9.0 changed how the approval rule is passed.** It reads
   the rule and the `@bot` command footer from its config file (`review.approve`, `review.commands`)
   and no longer has `--approve-block`, `--approve-min-score`, `--approve-withdraw` or `--commands`.
   The console handles both: it writes those keys into each job's config for v0.9.0 or later and passes
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
+- **v0.10.0, which the console image bundles, adds:**
+  - a security score check before approving: Settings → Approve merge requests → **Lowest security score
+    to approve** (`review.approve.min_security_score`, 50 by default, 0 turns it off). The console
+    writes it for v0.10.0 or later only. Approvals on a review with a security score below 50 now wait,
+    even when no finding blocks them; set it to 0 to keep the old behaviour.
+  - scores tied to the findings behind them: a review's details say what each score rests on
+    (`score_basis`) and count its new findings by severity (`severity_mix`).
+  - retries of answers cut off at the model's output limit, up to a model profile's `max_tokens_cap`
+    (Models → **Output tokens on retry**). A review's details list the cut-off answers (`truncated`)
+    and every model call with its stop reason (`llm_calls`).
+  - cross-file context (`review.cross_file`, Settings → Review engine): call sites and definitions from
+    other files, found with `git grep` in a checkout of the pull request. Review jobs run without a
+    checkout, so for now a review's details say "no git checkout in the working directory" and reviews
+    are as before.
+
+  The admin panel refuses `max_tokens_cap` and cross-file settings while the Executor runs an older release.
 - **v0.6.1 or later is recommended.** 0.6.0 brought security fixes (see the
   code-review-bot advisories):
   - no GitLab quick actions or mentions in what the bot posts;
@@ -190,7 +206,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.9.0 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.10.0 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }

@@ -136,6 +136,7 @@ func TestValidate(t *testing.T) {
 		"verify model":  {func(s *Settings) { s.Engine.VerifyModel = "nope" }, "not a model profile"},
 		"repo file":     {func(s *Settings) { s.Engine.RepoConfigFile = "../x" }, "inside the repository"},
 		"defaults keys": {func(s *Settings) { s.Engine.Defaults = map[string]any{"bogus": 1} }, "not a repository setting"},
+		"cross-file":    {func(s *Settings) { s.Engine.CrossFile = &CrossFile{MaxSymbols: 500} }, "cross-file symbols"},
 	} {
 		s := ok
 		c.mut(&s)
@@ -266,5 +267,26 @@ func TestAuditNeverHoldsTheTokenHash(t *testing.T) {
 		if !strings.Contains(all, want) {
 			t.Errorf("audit says %s: %s", want, all)
 		}
+	}
+}
+
+// review.cross_file reaches the CLI's review: section only when set, and
+// a config file's cross_file is imported.
+func TestCrossFile(t *testing.T) {
+	if _, ok := (Engine{}).Map()["cross_file"]; ok {
+		t.Error("unset cross_file must not be sent")
+	}
+	off := false
+	m := Engine{CrossFile: &CrossFile{Enabled: &off, MaxTokens: 3000}}.Map()
+	cf, _ := m["cross_file"].(map[string]any)
+	if cf["enabled"] != false || cf["max_tokens"] != 3000 || cf["max_symbols"] != nil {
+		t.Errorf("cross_file = %#v", m["cross_file"])
+	}
+	e, err := EngineFromMap(map[string]any{"cross_file": map[string]any{"enabled": true, "max_call_sites": 5}})
+	if err != nil || e.CrossFile == nil || e.CrossFile.Enabled == nil || !*e.CrossFile.Enabled || e.CrossFile.MaxCallSites != 5 {
+		t.Errorf("import: %+v, %v", e.CrossFile, err)
+	}
+	if s := clean(Settings{Engine: Engine{CrossFile: &CrossFile{}}}); s.Engine.CrossFile != nil {
+		t.Error("an empty cross_file must be dropped")
 	}
 }

@@ -11,6 +11,7 @@ type Engine = {
   concurrency?: number; batch_tokens?: number; max_files?: number; full_file_max_lines?: number; context_lines?: number; passes?: number;
   verify?: boolean | null; verify_model?: string; verify_can_drop?: string; verify_can_add?: boolean; repo_config_file?: string;
   defaults?: Record<string, unknown>;
+  cross_file?: { enabled?: boolean | null; max_symbols?: number; max_call_sites?: number; max_tokens?: number } | null;
 };
 
 type View = {
@@ -125,6 +126,9 @@ export default function Tuning() {
       toast(errMsg(e), true);
     }
   }
+  const cf = v.engine.cross_file ?? {};
+  const setCF = (k: keyof NonNullable<Engine["cross_file"]>) => (x: unknown) => eng("cross_file")({ ...cf, [k]: x });
+  const crossFile = cf.enabled === undefined || cf.enabled === null ? "" : String(cf.enabled);
   const verify = v.engine.verify === undefined || v.engine.verify === null ? "" : String(v.engine.verify);
   return (
     <section className="grid gap-4">
@@ -180,6 +184,16 @@ export default function Tuning() {
           <Field label="Repository config file">
             <Input placeholder=".codereview.yaml" value={v.engine.repo_config_file || ""} onChange={(e) => eng("repo_config_file")(e.target.value)} />
           </Field>
+          <Field label="Cross-file context" hint={<Sub>Adds call sites and definitions from other files to the prompts, found with git grep in a checkout of the pull request. Review jobs run without a checkout today, so reviews say "no git checkout" under Cross-file in their details. Needs code-review-bot 0.10.0 or later.</Sub>}>
+            <NativeSelect value={crossFile} onChange={(e) => setCF("enabled")(e.target.value === "" ? null : e.target.value === "true")}>
+              <option value="">CLI default (on)</option>
+              <option value="true">On</option>
+              <option value="false">Off</option>
+            </NativeSelect>
+          </Field>
+          <NumField label="Cross-file: symbols per review" placeholder="16" min={0} max={200} value={cf.max_symbols} onChange={setCF("max_symbols")} />
+          <NumField label="Cross-file: call sites per symbol" placeholder="3" min={0} max={50} value={cf.max_call_sites} onChange={setCF("max_call_sites")} />
+          <NumField label="Cross-file: tokens per prompt" placeholder="6000" min={0} value={cf.max_tokens} onChange={setCF("max_tokens")} hint={<Sub>Never takes a call past the tokens per model call.</Sub>} />
           <Field label="Repositories may pick a model">
             <NativeSelect value={String(v.allow_repo_model)} onChange={(e) => set("allow_repo_model")(e.target.value === "true")}>
               <option value="false">No</option>

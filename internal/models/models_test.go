@@ -143,10 +143,23 @@ func TestValidate(t *testing.T) {
 		"headers":      {"x", config.ModelProfile{"provider": "openai", "model": "m", "headers": map[string]any{"a": "b"}}, "headers"},
 		"base url":     {"x", config.ModelProfile{"provider": "openai", "model": "m", "base_url": "ftp://x"}, "base_url"},
 		"azure no url": {"x", config.ModelProfile{"provider": "azure", "model": "m"}, "needs base_url"},
+		"cap below":    {"x", config.ModelProfile{"provider": "openai", "model": "m", "max_tokens": 8192.0, "max_tokens_cap": 4096.0}, "below max_tokens"},
+		"cap zero":     {"x", config.ModelProfile{"provider": "openai", "model": "m", "max_tokens_cap": 0.0}, "max_tokens_cap"},
+		"cap fraction": {"x", config.ModelProfile{"provider": "openai", "model": "m", "max_tokens_cap": 1.5}, "whole number"},
+		"cap string":   {"x", config.ModelProfile{"provider": "openai", "model": "m", "max_tokens_cap": "lots"}, "whole number"},
 	} {
 		err := s.Put(ctx, c.name, c.m, "a@x")
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want %q", name, err, c.want)
+		}
+	}
+	// JSON numbers (the admin panel) and YAML ints (the config file).
+	for _, m := range []config.ModelProfile{
+		{"provider": "openai", "model": "m", "max_tokens": 8192.0, "max_tokens_cap": 16384.0},
+		{"provider": "openai", "model": "m", "max_tokens": 8192, "max_tokens_cap": 8192},
+	} {
+		if err := Validate("ok", m); err != nil {
+			t.Errorf("%v: %v", m, err)
 		}
 	}
 	for name, c := range map[string]Choice{

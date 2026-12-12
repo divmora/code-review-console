@@ -1,0 +1,109 @@
+import { fmtNum } from "./format";
+
+// What code-review-bot 0.10.0 and later add to a review's result: what each
+// score rests on, the findings by severity, the cross-file context used,
+// answers cut off at max_tokens, and every model call. Older results have
+// none of it, and the sections are left out.
+
+type ScoreBasis = {
+  name: string; score: number; findings?: Record<string, number>;
+  new?: number; overflow?: number; repeated?: number; carried?: number; reason?: string;
+};
+type LLMCall = {
+  step: string; model: string; stop_reason?: string; input_tokens?: number; output_tokens?: number;
+  truncated_retries?: number; error?: string;
+};
+type CrossFile = { source?: string; symbols: number; call_sites: number; definitions: number; note?: string };
+
+const severities = ["critical", "major", "minor", "nitpick"];
+
+// counts lists the non-zero counts of m in the order given, then any other.
+function counts(m: Record<string, number> | undefined, order: string[]) {
+  if (!m) return "";
+  const keys = [...order.filter((k) => m[k]), ...Object.keys(m).filter((k) => !order.includes(k) && m[k])];
+  return keys.map((k) => m[k] + " " + (k === "question" && m[k] > 1 ? "questions" : k)).join(" · ");
+}
+
+function where(b: ScoreBasis) {
+  const parts = [
+    b.new && b.new + " new",
+    b.overflow && b.overflow + " beyond the comment limit",
+    b.repeated && b.repeated + " already commented",
+    b.carried && b.carried + " still open from earlier",
+  ].filter(Boolean);
+  return parts.length ? " (" + parts.join(", ") + ")" : "";
+}
+
+export function ScoreBases({ r }: { r: any }) {
+  const basis: ScoreBasis[] = r?.score_basis ?? [];
+  const mix: Record<string, number> | undefined = r?.severity_mix;
+  const mixText = counts(mix, [...severities, "question"]);
+  if (!basis.length && !mix) return null;
+  return (
+    <div className="grid gap-1 text-xs text-muted-foreground">
+      {basis.map((b) => (
+        <p key={b.name}>
+          <span className="text-foreground">{b.name} {b.score}</span>
+          {": "}
+          {counts(b.findings, severities) ? "rests on " + counts(b.findings, severities) + where(b) : "no finding behind it"}
+          {b.reason ? " — " + b.reason : ""}
+        </p>
+      ))}
+      {mix && <p>New findings by severity: {mixText || "none"}</p>}
+    </div>
+  );
+}
+
+export function RunInfo({ r }: { r: any }) {
+  const truncated: string[] = r?.truncated ?? [];
+  const calls: LLMCall[] = r?.llm_calls ?? [];
+  const cf: CrossFile | undefined = r?.cross_file;
+  if (!truncated.length && !calls.length && !cf) return null;
+  return (
+    <div className="grid gap-2 text-xs text-muted-foreground">
+      {cf && (
+        <p>
+          Cross-file context{cf.source ? " (" + cf.source + ")" : ""}:{" "}
+          {cf.symbols ? `${cf.symbols} symbols · ${cf.call_sites} call sites · ${cf.definitions} definitions` : "none"}
+          {cf.note ? " — " + cf.note : ""}
+        </p>
+      )}
+      {truncated.length > 0 && (
+        <div className="rounded-md border border-warning/60 p-2.5">
+          <div className="mb-1 font-medium text-foreground">Answers cut off at the output limit ({truncated.length})</div>
+          <ul className="grid list-disc gap-0.5 pl-4">
+            {truncated.map((t, i) => <li key={i}>{t}</li>)}
+          </ul>
+          <p className="mt-1">Raise the model profile's output tokens (max_tokens, max_tokens_cap) or lower tokens per model call.</p>
+        </div>
+      )}
+      {calls.length > 0 && (
+        <details>
+          <summary className="cursor-pointer">Model calls ({calls.length})</summary>
+          <table className="mt-1.5 w-full text-left">
+            <thead>
+              <tr className="text-foreground">
+                <th className="pr-2 font-medium">Step</th><th className="pr-2 font-medium">Model</th><th className="pr-2 font-medium">Stop</th>
+                <th className="pr-2 text-right font-medium">In</th><th className="pr-2 text-right font-medium">Out</th><th className="font-medium">Note</th>
+              </tr>
+            </thead>
+            <tbody>
+              {calls.map((c, i) => (
+                <tr key={i} className="align-top">
+                  <td className="pr-2">{c.step}</td>
+                  <td className="pr-2 break-all">{c.model}</td>
+                  <td className="pr-2">{c.stop_reason || "—"}</td>
+                  <td className="pr-2 text-right tabular-nums">{c.input_tokens ? fmtNum(c.input_tokens) : "—"}</td>
+                  <td className="pr-2 text-right tabular-nums">{c.output_tokens ? fmtNum(c.output_tokens) : "—"}</td>
+                  <td className={c.error ? "text-destructive" : ""}>
+                    {[c.truncated_retries ? `retried ${c.truncated_retries}× with a higher limit` : "", c.error || ""].filter(Boolean).join(" · ")}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      )}
+    </div>
+  );
+}

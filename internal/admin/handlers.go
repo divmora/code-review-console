@@ -631,7 +631,8 @@ type settingsReq struct {
 	Approve               bool             `json:"approve"`
 	ApproveBlock          string           `json:"approve_block"`
 	ApproveMinScore       int              `json:"approve_min_score"`
-	ApproveWithdraw       *bool            `json:"approve_withdraw"` // nil: on
+	ApproveMinSecurity    *int             `json:"approve_min_security_score"` // nil: 50
+	ApproveWithdraw       *bool            `json:"approve_withdraw"`           // nil: on
 	ReviewRetentionDays   int              `json:"review_retention_days"`
 	LearningsEnabled      bool             `json:"learnings_enabled"`
 	DailyTokenBudget      int64            `json:"daily_token_budget"`
@@ -672,12 +673,16 @@ func (a *Admin) apiPutSettings(w http.ResponseWriter, r *http.Request, s *store.
 		SkipBranchSync: &req.SkipBranchSync, SyncSourceBranches: cleanList(req.SyncSourceBranches),
 		ScoreLabels: &req.ScoreLabels, CommitStatus: &req.CommitStatus,
 		Approve: &req.Approve, ApproveBlock: strings.ToLower(strings.TrimSpace(req.ApproveBlock)), ApproveMinScore: &req.ApproveMinScore,
-		ApproveWithdraw:  req.ApproveWithdraw,
+		ApproveMinSecurityScore: req.ApproveMinSecurity, ApproveWithdraw: req.ApproveWithdraw,
 		LearningsEnabled: &req.LearningsEnabled, LearningsAutoActivate: &req.LearningsAutoActivate,
 		DailyTokenBudget: &req.DailyTokenBudget, RepoDailyTokenBudget: &req.RepoDailyTokenBudget,
 		ReviewRetentionDays: intOr(req.ReviewRetentionDays, 180), WebhookRetentionDays: intOr(req.WebhookRetentionDays, 14),
 		DashboardEnabled: &req.DashboardEnabled, HideRepos: &req.HideRepos, DashboardTitle: strings.TrimSpace(req.DashboardTitle),
 		CommandAccess: req.CommandAccess, SessionIdleMinutes: req.SessionIdleMinutes,
+	}
+	if st.ApproveMinSecurityScore == nil {
+		sec := settings.DefaultApproveMinSecurityScore
+		st.ApproveMinSecurityScore = &sec
 	}
 	if st.SessionIdleMinutes == nil {
 		idle := settings.DefaultSessionIdleMinutes

@@ -362,6 +362,23 @@ func Validate(name string, m config.ModelProfile) error {
 			return err
 		}
 	}
+	maxTok, okTok, err := intKey(m, "max_tokens")
+	if err != nil {
+		return err
+	}
+	capTok, okCap, err := intKey(m, "max_tokens_cap")
+	if err != nil {
+		return err
+	}
+	if okTok && maxTok <= 0 {
+		return errors.New("max_tokens: want a positive number of tokens")
+	}
+	if okCap && capTok <= 0 {
+		return errors.New("max_tokens_cap: want a positive number of tokens (set it to max_tokens to turn retries off)")
+	}
+	if okTok && okCap && capTok < maxTok {
+		return fmt.Errorf("max_tokens_cap %d is below max_tokens %d: set it to max_tokens to turn retries off", capTok, maxTok)
+	}
 	if _, ok := m["headers"]; ok {
 		return errors.New("headers are not supported in the console (they could hold secrets): use the config file for this profile")
 	}
@@ -374,6 +391,26 @@ func Validate(name string, m config.ModelProfile) error {
 		return fmt.Errorf("the %s provider needs base_url", provider)
 	}
 	return nil
+}
+
+// intKey reads a whole-number key of a profile (JSON numbers arrive as
+// float64, YAML ones as int); ok is false when it is absent.
+func intKey(m config.ModelProfile, key string) (n int, ok bool, err error) {
+	v, ok := m[key]
+	if !ok || v == nil {
+		return 0, false, nil
+	}
+	switch x := v.(type) {
+	case int:
+		return x, true, nil
+	case int64:
+		return int(x), true, nil
+	case float64:
+		if x == float64(int(x)) {
+			return int(x), true, nil
+		}
+	}
+	return 0, true, fmt.Errorf("%s: want a whole number of tokens", key)
 }
 
 // Put creates or replaces a console profile.

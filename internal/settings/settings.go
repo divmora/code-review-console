@@ -47,12 +47,15 @@ type Stored struct {
 	// Approve has the bot approve merge requests whose review passes:
 	// no finding at or above ApproveBlock ("none": whatever it found)
 	// and, with ApproveMinScore above 0, every score at least that high.
-	// ApproveWithdraw removes the bot's approval when a later review
-	// doesn't pass. Rules can turn Approve on or off.
-	Approve         *bool  `json:"approve,omitempty"`
-	ApproveBlock    string `json:"approve_block,omitempty"`
-	ApproveMinScore *int   `json:"approve_min_score,omitempty"`
-	ApproveWithdraw *bool  `json:"approve_withdraw,omitempty"`
+	// ApproveMinSecurityScore, above 0, also needs the security score at
+	// least that high (code-review-bot 0.10.0; nil: 50, the CLI's
+	// default). ApproveWithdraw removes the bot's approval when a later
+	// review doesn't pass. Rules can turn Approve on or off.
+	Approve                 *bool  `json:"approve,omitempty"`
+	ApproveBlock            string `json:"approve_block,omitempty"`
+	ApproveMinScore         *int   `json:"approve_min_score,omitempty"`
+	ApproveMinSecurityScore *int   `json:"approve_min_security_score,omitempty"`
+	ApproveWithdraw         *bool  `json:"approve_withdraw,omitempty"`
 	// Retention in days for review history and webhook deliveries.
 	ReviewRetentionDays *int `json:"review_retention_days,omitempty"`
 	// Learnings: capture team decisions from replies, and whether new ones
@@ -81,6 +84,11 @@ type Stored struct {
 // one is saved: a major or critical finding.
 const DefaultApproveBlock = "major"
 
+// DefaultApproveMinSecurityScore is the security score an approval needs
+// until one is saved: code-review-bot's own default (0.10.0), below which
+// the score shows red.
+const DefaultApproveMinSecurityScore = 50
+
 // DefaultSessionIdleMinutes is the idle timeout until one is saved.
 const DefaultSessionIdleMinutes = 60
 
@@ -103,6 +111,7 @@ type Effective struct {
 	Approve               bool              `json:"approve"`
 	ApproveBlock          string            `json:"approve_block"`
 	ApproveMinScore       int               `json:"approve_min_score"`
+	ApproveMinSecurity    int               `json:"approve_min_security_score"`
 	ApproveWithdraw       bool              `json:"approve_withdraw"`
 	ReviewRetentionDays   int               `json:"review_retention_days"`
 	LearningsEnabled      bool              `json:"learnings_enabled"`
@@ -145,7 +154,7 @@ func (s *Service) Defaults() Effective {
 		Allowlist: s.cfg.Repos.Allowlist, RequireReviewer: s.cfg.Repos.RequireReviewer,
 		SkipBranchSync: skip, SyncSourceBranches: append([]string{}, s.cfg.Repos.SyncSourceBranches...),
 		ScoreLabels: s.cfg.Repos.ScoreLabels, CommitStatus: s.cfg.Repos.CommitStatus,
-		ApproveBlock: DefaultApproveBlock, ApproveWithdraw: true,
+		ApproveBlock: DefaultApproveBlock, ApproveMinSecurity: DefaultApproveMinSecurityScore, ApproveWithdraw: true,
 		ReviewRetentionDays: days(s.cfg.Server.ReviewRetention, 180),
 		LearningsEnabled:    true, LearningsAutoActivate: false,
 		WebhookRetentionDays: days(s.cfg.Server.WebhookRetention, 14),
@@ -233,6 +242,7 @@ func (s *Service) resolve(st Stored) Effective {
 		}
 	}
 	pickInt("approve_min_score", &e.ApproveMinScore, st.ApproveMinScore)
+	pickInt("approve_min_security_score", &e.ApproveMinSecurity, st.ApproveMinSecurityScore)
 	pickInt("review_retention_days", &e.ReviewRetentionDays, st.ReviewRetentionDays)
 	pickInt("webhook_retention_days", &e.WebhookRetentionDays, st.WebhookRetentionDays)
 	e.Source["sync_source_branches"] = "config"
@@ -377,6 +387,9 @@ func (st Stored) Validate(profiles map[string]bool, haveStore bool) error {
 	}
 	if v := st.ApproveMinScore; v != nil && (*v < 0 || *v > 100) {
 		return errors.New("approve_min_score: want 0 to 100 (0 ignores the scores)")
+	}
+	if v := st.ApproveMinSecurityScore; v != nil && (*v < 0 || *v > 100) {
+		return errors.New("approve_min_security_score: want 0 to 100 (0 ignores the security score)")
 	}
 	if len(st.SyncSourceBranches) > 50 {
 		return errors.New("at most 50 sync source branches")

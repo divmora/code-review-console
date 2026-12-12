@@ -117,7 +117,7 @@ func TestApprovalSettings(t *testing.T) {
 	st := storetest.New()
 	s := New(&config.Config{}, st)
 	e := s.Get(context.Background())
-	if e.Approve || e.ApproveBlock != "major" || e.ApproveMinScore != 0 || !e.ApproveWithdraw || e.Base().Approve {
+	if e.Approve || e.ApproveBlock != "major" || e.ApproveMinScore != 0 || e.ApproveMinSecurity != DefaultApproveMinSecurityScore || !e.ApproveWithdraw || e.Base().Approve {
 		t.Errorf("defaults: off, blocked by major, withdraw on: %+v", e)
 	}
 	on, off, score := true, false, 80
@@ -128,7 +128,7 @@ func TestApprovalSettings(t *testing.T) {
 	if !e.Approve || e.ApproveBlock != "none" || e.ApproveMinScore != 80 || e.ApproveWithdraw || !e.Base().Approve {
 		t.Errorf("saved: %+v", e)
 	}
-	for _, bad := range []Stored{{ApproveBlock: "high"}, {ApproveMinScore: ptr(101)}, {ApproveMinScore: ptr(-1)}} {
+	for _, bad := range []Stored{{ApproveBlock: "high"}, {ApproveMinScore: ptr(101)}, {ApproveMinScore: ptr(-1)}, {ApproveMinSecurityScore: ptr(101)}, {ApproveMinSecurityScore: ptr(-1)}} {
 		if err := bad.Validate(nil, true); err == nil {
 			t.Errorf("must be rejected: %+v", bad)
 		}

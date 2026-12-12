@@ -130,3 +130,25 @@ func TestLocalVersionProbeCancels(t *testing.T) {
 		t.Errorf("cancel took %s", d)
 	}
 }
+
+// 0.10.0 and later also get the security score check; 0.9.x would
+// reject the key in config validate, so it is left out there.
+func TestPolicySecurityScore(t *testing.T) {
+	for v, want := range map[string]bool{"0.9.0": false, "0.9.3": false, "0.10.0": true, "v0.11.1": true, "": true, "latest": true} {
+		task := Task{Kind: "review", URL: "u", Post: true, CLIVersion: v,
+			Approval: &Approval{Block: "major", MinSecurityScore: 60}, ConfigYAML: []byte(jobYAML)}
+		env, err := Env(task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Contains(env["CODEREVIEW_CONFIG_YAML"], "min_security_score: 60")
+		if got != want {
+			t.Errorf("%q: min_security_score written = %v, want %v:\n%s", v, got, want, env["CODEREVIEW_CONFIG_YAML"])
+		}
+	}
+	// 0 (off) is written too, so the CLI's default of 50 never decides.
+	env, _ := Env(Task{Kind: "review", URL: "u", CLIVersion: "0.10.0", Approval: &Approval{}, ConfigYAML: []byte(jobYAML)})
+	if !strings.Contains(env["CODEREVIEW_CONFIG_YAML"], "min_security_score: 0") {
+		t.Errorf("an explicit 0 must be written:\n%s", env["CODEREVIEW_CONFIG_YAML"])
+	}
+}

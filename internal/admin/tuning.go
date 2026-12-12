@@ -57,6 +57,10 @@ func (a *Admin) apiPutTuning(w http.ResponseWriter, r *http.Request, s *store.Se
 	if !decode(w, r, &u) {
 		return
 	}
+	if err := a.checkEngineCLI(r.Context(), u.Engine); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	before := a.legacyDashboard(r.Context())
 	t, err := a.tuning().Put(r.Context(), u, a.knownProfiles(r.Context()), s.Email)
 	if err != nil {
