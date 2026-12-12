@@ -18,6 +18,7 @@ import (
 
 	"github.com/divmora/code-review-console/internal/config"
 	"github.com/divmora/code-review-console/internal/store"
+	"github.com/divmora/code-review-console/internal/tuning"
 )
 
 // SettingKey is the settings row holding the default and fallback models.
@@ -437,7 +438,8 @@ func (s *Service) Put(ctx context.Context, name string, m config.ModelProfile, a
 }
 
 // Delete removes a console profile. It refuses while the console's default
-// or fallback names it, or while a repository is set to use it.
+// or fallback names it, or while a repository, a rule or the review
+// engine's verify model is set to use it.
 func (s *Service) Delete(ctx context.Context, name string, actor string) error {
 	if s.st == nil {
 		return store.ErrNotFound
@@ -447,20 +449,65 @@ func (s *Service) Delete(ctx context.Context, name string, actor string) error {
 	} else if found && (c.Default == name || contains(c.Fallback, name)) {
 		return fmt.Errorf("%w: %s is the default or a fallback model; choose another first", ErrInUse, name)
 	}
-	repos, err := s.st.ListRepos(ctx)
+	users, err := s.users(ctx, name)
 	if err != nil {
 		return err
 	}
-	var users []string
-	for _, r := range repos {
-		if r.Settings.Model != nil && *r.Settings.Model == name {
-			users = append(users, r.Path)
-		}
-	}
 	if len(users) > 0 {
-		return fmt.Errorf("%w: repositories set to use %s: %s", ErrInUse, name, strings.Join(users, ", "))
+		return fmt.Errorf("%w: %s is still used by %s; choose another model there first", ErrInUse, name, strings.Join(users, "; "))
 	}
 	return s.st.DeleteModelProfile(ctx, name, actor)
+}
+
+// users lists what, besides the default and fallbacks, is set to use the
+// profile name: repositories, rules and the verify model.
+func (s *Service) users(ctx context.Context, name string) ([]string, error) {
+	uses := func(o config.Overrides) bool { return o.Model != nil && *o.Model == name }
+	var out []string
+	repos, err := s.st.ListRepos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, r := range repos {
+		if uses(r.Settings) {
+			paths = append(paths, r.Path)
+		}
+	}
+	if len(paths) > 0 {
+		out = append(out, "repositories "+strings.Join(paths, ", "))
+	}
+	rules, err := s.st.ListRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var labels []string
+	for _, r := range rules {
+		if uses(r.Settings) {
+			l := r.Label()
+			if r.Pattern != "" {
+				l += " on " + r.Host
+			}
+			labels = append(labels, l)
+		}
+	}
+	if len(labels) > 0 {
+		out = append(out, "rules "+strings.Join(labels, ", "))
+	}
+	// The stored engine settings, or without them the config file's
+	// review: section (what reviews run with).
+	var t tuning.Settings
+	found, err := s.st.GetSetting(ctx, tuning.Key, &t)
+	if err != nil {
+		return nil, fmt.Errorf("load settings: %w", err)
+	}
+	if !found {
+		t, _ = tuning.FromConfig(s.cfg)
+	}
+	if t.Engine.VerifyModel == name {
+		out = append(out, "the review engine's verify model (Settings)")
+	}
+	return out, nil
 }
 
 // importedKey marks that the config file's models were copied once.
