@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/divmora/code-review-console/internal/config"
+	"github.com/divmora/code-review-console/internal/store"
 	"github.com/divmora/code-review-console/internal/store/storetest"
+	"github.com/divmora/code-review-console/internal/tuning"
 )
 
 func svc(t *testing.T) (*Service, *storetest.Memory) {
@@ -197,6 +199,60 @@ func TestDeleteInUse(t *testing.T) {
 	}
 	if err := s.Delete(ctx, "file", "a@x"); err == nil {
 		t.Error("a config file profile isn't in the database")
+	}
+}
+
+func TestDeleteUsedByRule(t *testing.T) {
+	ctx := context.Background()
+	s, st := svc(t)
+	_ = s.Put(ctx, "claude", config.ModelProfile{"provider": "anthropic", "model": "c"}, "a@x")
+	_ = s.Put(ctx, "spare", config.ModelProfile{"provider": "anthropic", "model": "c"}, "a@x")
+	_ = s.SetChoice(ctx, Choice{Default: "claude"}, "a@x")
+	m := "spare"
+	if _, err := st.CreateRule(ctx, store.Rule{Platform: "gitlab", Host: "g.example", Settings: config.Overrides{Model: &m}}, "a@x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateRule(ctx, store.Rule{Platform: "gitlab", Host: "g.example", Pattern: "acme/*", Settings: config.Overrides{Model: &m}}, "a@x"); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Delete(ctx, "spare", "a@x")
+	if !errors.Is(err, ErrInUse) || !strings.Contains(err.Error(), "host g.example") || !strings.Contains(err.Error(), "acme/* on g.example") {
+		t.Fatalf("a profile a rule uses can't be deleted: %v", err)
+	}
+	if names, _ := s.Names(ctx); !contains(names, "spare") {
+		t.Errorf("profile gone after a refused delete: %v", names)
+	}
+}
+
+func TestDeleteUsedAsVerifyModel(t *testing.T) {
+	ctx := context.Background()
+	s, st := svc(t)
+	_ = s.Put(ctx, "claude", config.ModelProfile{"provider": "anthropic", "model": "c"}, "a@x")
+	_ = s.Put(ctx, "checker", config.ModelProfile{"provider": "anthropic", "model": "c"}, "a@x")
+	_ = s.SetChoice(ctx, Choice{Default: "claude"}, "a@x")
+	set := tuning.Settings{Engine: tuning.Engine{VerifyModel: "checker"}}
+	if err := st.PutSetting(ctx, tuning.Key, set, "a@x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, "checker", "a@x"); !errors.Is(err, ErrInUse) || !strings.Contains(err.Error(), "verify model") {
+		t.Fatalf("the verify model can't be deleted: %v", err)
+	}
+	set.Engine.VerifyModel = "anthropic:claude-x" // provider:model, not a profile
+	_ = st.PutSetting(ctx, tuning.Key, set, "a@x")
+	if err := s.Delete(ctx, "checker", "a@x"); err != nil {
+		t.Errorf("no longer the verify model: %v", err)
+	}
+}
+
+func TestDeleteUsedAsConfigFileVerifyModel(t *testing.T) {
+	ctx := context.Background()
+	s, _ := svc(t)
+	s.cfg.Review = map[string]any{"verify_model": "checker"} // no saved settings: the file's apply
+	_ = s.Put(ctx, "claude", config.ModelProfile{"provider": "anthropic", "model": "c"}, "a@x")
+	_ = s.Put(ctx, "checker", config.ModelProfile{"provider": "anthropic", "model": "c"}, "a@x")
+	_ = s.SetChoice(ctx, Choice{Default: "claude"}, "a@x")
+	if err := s.Delete(ctx, "checker", "a@x"); !errors.Is(err, ErrInUse) {
+		t.Fatalf("the config file's verify model can't be deleted: %v", err)
 	}
 }
 
