@@ -5,7 +5,7 @@ import type { Dashboard } from "./Dashboards";
 import { APIError, del, get, post, put } from "../api";
 import { ago } from "../format";
 import type { Access, Overrides, Repo } from "../types";
-import { HostSelect, pickTarget, useCodeHosts } from "../hostpick";
+import { CodeHostField, pickTarget, useCodeHosts } from "../hostpick";
 import { Chips, Empty, errMsg, Field, FormGrid, NativeSelect, Note, Panel, SettingsEditor, settingsChips, SidePanel, StateBadge, Sub, Toolbar, useConfirm, useFeature, useMe, useToast } from "../ui";
 import { avg, ScoreChart, ScoreChips, ScoreLegend, Scores, ScoreSums, scoreKinds, Sparkline } from "../scores";
 import { fillBuckets, Metrics } from "../Chart";
@@ -647,9 +647,7 @@ export default function Repositories() {
             <DialogDescription>Repositories also appear by themselves when they send their first webhook.</DialogDescription>
           </DialogHeader>
           <FormGrid className="lg:grid-cols-2">
-            <Field label="Code host" className="sm:col-span-2">
-              <HostSelect hosts={codeHosts} value={form.platform ? form : null} onChange={(t) => setField(t)} />
-            </Field>
+            <CodeHostField hosts={codeHosts} value={form.platform ? form : null} onChange={(t) => setField(t)} />
             <Field label="Repository path" className="sm:col-span-2">
               <Input placeholder={pathHint[form.platform] || "owner/repo"} value={form.path} onChange={(e) => setField({ path: e.target.value })} />
             </Field>

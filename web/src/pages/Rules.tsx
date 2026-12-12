@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { del, get, post, put } from "../api";
 import { ago } from "../format";
 import type { Repo, Rule } from "../types";
-import { HostSelect, pickTarget, useCodeHosts } from "../hostpick";
+import { CodeHostField, pickTarget, useCodeHosts } from "../hostpick";
 import { Chips, Empty, errMsg, Field, FormGrid, Locked, Note, Panel, SettingsEditor, settingsChips, SidePanel, Sub, Toolbar, Tri, useConfirm, useFeature, useToast } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -217,9 +217,7 @@ export default function Rules() {
             <DialogDescription>After adding it, set its options.</DialogDescription>
           </DialogHeader>
           <FormGrid className="lg:grid-cols-2">
-            <Field label="Code host" className="sm:col-span-2">
-              <HostSelect hosts={codeHosts} value={form.platform ? form : null} onChange={(t) => setForm({ ...form, ...t })} />
-            </Field>
+            <CodeHostField hosts={codeHosts} value={form.platform ? form : null} onChange={(t) => setForm({ ...form, ...t })} />
             <Field label="Group, owner or pattern" className="sm:col-span-2">
               <Input placeholder="empty = whole host · acme · acme/svc-*" value={form.pattern} onChange={(e) => setForm({ ...form, pattern: e.target.value })} />
             </Field>

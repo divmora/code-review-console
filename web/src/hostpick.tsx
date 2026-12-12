@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { get } from "./api";
-import { NativeSelect } from "./ui";
+import { Field, NativeSelect } from "./ui";
 
 // Add repository, Add rule and Add learning pick platform and host from
 // the configured code hosts in one select (issue #182): a repository on a
 // host the console has no code host for never gets a webhook, and the
-// API refuses it.
+// API refuses it. With exactly one code host there is nothing to pick, so
+// the field is hidden and that host is used (issue #185).
 
 export type CodeHost = { platform: string; host: string; name: string; enabled: boolean };
 export type Target = { platform: string; host: string };
@@ -68,5 +69,17 @@ export function HostSelect({ hosts, value, onChange }: { hosts: CodeHost[] | nul
         </option>
       ))}
     </NativeSelect>
+  );
+}
+
+// CodeHostField is the labelled Code host field of an Add dialog. With
+// exactly one configured host it renders nothing: the dialogs preselect
+// that host through pickTarget.
+export function CodeHostField({ hosts, value, onChange, className = "sm:col-span-2" }: { hosts: CodeHost[] | null; value: Target | null; onChange: (t: Target) => void; className?: string }) {
+  if (hosts?.length === 1) return null;
+  return (
+    <Field label="Code host" className={className}>
+      <HostSelect hosts={hosts} value={value} onChange={onChange} />
+    </Field>
   );
 }

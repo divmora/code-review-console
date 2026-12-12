@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ExternalLink, Plus, Search } from "lucide-react";
 import { del, get, post, put } from "../api";
 import { ago } from "../format";
-import { HostSelect, pickTarget, useCodeHosts } from "../hostpick";
+import { CodeHostField, pickTarget, useCodeHosts } from "../hostpick";
 import { Empty, errMsg, Field, FormGrid, Locked, NativeSelect, Note, Panel, SidePanel, Sub, Toolbar, useConfirm, useFeature, useToast } from "../ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -225,9 +225,7 @@ export default function Learnings() {
             <DialogDescription>A rule future reviews should follow.</DialogDescription>
           </DialogHeader>
           <FormGrid className="lg:grid-cols-2">
-            <Field label="Code host" className="sm:col-span-2">
-              <HostSelect hosts={codeHosts} value={form.platform ? form : null} onChange={(t) => setForm({ ...form, ...t })} />
-            </Field>
+            <CodeHostField hosts={codeHosts} value={form.platform ? form : null} onChange={(t) => setForm({ ...form, ...t })} />
             <Field label="Applies to">
               <Input placeholder="empty = whole host · group · group/repo" value={form.scope} onChange={(e) => setForm({ ...form, scope: e.target.value })} />
             </Field>
