@@ -160,6 +160,7 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 	case "pull_request":
 		if p.Action == "closed" {
 			ref := vcs.Ref{Platform: vcs.GitHub, Host: host, Repo: p.Repository.FullName, Number: firstNonZero(p.Number, p.PullRequest.Number)}
+			s.settleOutcomes(r.Context(), tgt, ref)
 			if s.queue.Cancel("review:"+ref.String(), "pull request closed before the review started") {
 				ignored(w, "pull request closed; cancelled its waiting review")
 				return

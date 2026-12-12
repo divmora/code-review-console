@@ -31,6 +31,7 @@ type Memory struct {
 	owners       map[string]time.Time
 	hosts        map[int64]*store.HostRow
 	hooksEP      map[string]*store.WebhookEndpoint
+	outcomes     map[string]store.FindingOutcome
 	creds        map[int64]*store.HostCredential
 	dashboards   map[int64]*store.Dashboard
 	learns       []*store.Learning
@@ -1445,7 +1446,75 @@ func (m *Memory) Impact(_ context.Context, f store.ImpactFilter) (*store.Impact,
 		return list
 	}
 	out.TopByReviews, out.TopByFindings = top(byRepoReviews), top(byRepoFindings)
+	out.Outcomes = m.outcomeSummary(f)
 	return out, nil
+}
+
+// PRFindings lists a merge request's findings once each, as the first
+// review run that reported them did.
+func (m *Memory) PRFindings(_ context.Context, platform, host, repo string, number int) ([]store.PostedFinding, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []store.PostedFinding
+	seen := map[string]bool{}
+	for _, j := range m.jobs {
+		if !store.IsReview(j) || j.Platform != platform || !strings.EqualFold(j.Host, host) || !strings.EqualFold(j.Repo, repo) || j.Number != number {
+			continue
+		}
+		for _, f := range store.ReviewFindings(j.Result) {
+			if !seen[f.Key] {
+				seen[f.Key] = true
+				out = append(out, store.PostedFinding{Key: f.Key, Severity: f.Severity, Category: f.Category, Model: j.Model, Profile: store.ResultProfile(j.Result)})
+			}
+		}
+	}
+	return out, nil
+}
+
+func (m *Memory) RecordOutcomes(_ context.Context, os []store.FindingOutcome) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.outcomes == nil {
+		m.outcomes = map[string]store.FindingOutcome{}
+	}
+	for _, o := range os {
+		o.Repo = strings.ToLower(o.Repo)
+		m.outcomes[o.Platform+"|"+o.Host+"|"+o.Repo+"|"+strconv.Itoa(o.Number)+"|"+o.Key] = o
+	}
+	return nil
+}
+
+// Outcomes returns the recorded outcomes (for tests).
+func (m *Memory) Outcomes() []store.FindingOutcome {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]store.FindingOutcome, 0, len(m.outcomes))
+	for _, o := range m.outcomes {
+		out = append(out, o)
+	}
+	sort.Slice(out, func(i, k int) bool { return out[i].Key < out[k].Key })
+	return out
+}
+
+func (m *Memory) outcomeSummary(f store.ImpactFilter) store.OutcomeSummary {
+	var rows []store.OutcomeRow
+	for _, o := range m.outcomes {
+		if o.Closed.Before(f.From) || !o.Closed.Before(f.To) {
+			continue
+		}
+		t := o.Closed.UTC()
+		b := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+		if f.Granularity == store.Monthly {
+			b = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+		}
+		r := store.OutcomeRow{Bucket: b, Model: o.Model, Profile: o.Profile, Repo: o.Platform + ":" + o.Host + "/" + o.Repo,
+			Severity: o.Severity, Category: o.Category, Outcome: o.Outcome, N: 1, ThumbsUp: o.ThumbsUp, ThumbsDown: o.ThumbsDown}
+		if o.Replies > 0 {
+			r.Discussed = 1
+		}
+		rows = append(rows, r)
+	}
+	return store.SummarizeOutcomes(rows)
 }
 
 // Insights computes a dashboard's numbers from the saved jobs (the

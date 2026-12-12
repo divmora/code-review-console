@@ -1540,7 +1540,18 @@ func TestImpactAPI(t *testing.T) {
 	if code, _ := e.do(t, "GET", "/admin/api/impact?range=7d", "", nil); code != 400 {
 		t.Errorf("unknown range: %d", code)
 	}
+	// Finding outcomes (issue #179) are in the export, with rates.
+	if err := e.st.RecordOutcomes(ctx, []store.FindingOutcome{
+		{Platform: "gitlab", Host: "gitlab.com", Repo: "g/api", Number: 1, PostedFinding: store.PostedFinding{Key: "a", Severity: "major", Category: "bug", Model: "m1"}, Outcome: store.OutcomeFixed, Closed: now},
+		{Platform: "gitlab", Host: "gitlab.com", Repo: "g/api", Number: 1, PostedFinding: store.PostedFinding{Key: "b", Severity: "minor", Category: "style", Model: "m1"}, Outcome: store.OutcomeResolved, Closed: now},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	code, body = e.do(t, "GET", "/admin/api/impact/export?range=all&format=csv", "", nil)
+	if code != 200 || !bytes.Contains(body, []byte("outcomes,fixed,1")) || !bytes.Contains(body, []byte("outcomes,acceptance_rate,0.500")) ||
+		!bytes.Contains(body, []byte("acceptance_rate_by_model,m1,0.500")) || !bytes.Contains(body, []byte("dismissal_rate_by_severity,minor,1.000")) {
+		t.Errorf("csv outcomes: %d %s", code, body)
+	}
 	if code != 200 || !bytes.Contains(body, []byte("summary,review_runs,3")) || !bytes.Contains(body, []byte("severity,critical,3")) ||
 		!bytes.Contains(body, []byte("summary,through,")) || !bytes.Contains(body, []byte("summary,to_exclusive,")) {
 		t.Errorf("csv export: %d %s", code, body)

@@ -199,6 +199,9 @@ type Impact struct {
 	Trend               []ImpactPoint `json:"trend"`
 	TopByReviews        []RepoCount   `json:"top_by_reviews"`
 	TopByFindings       []RepoCount   `json:"top_by_findings"`
+	// Outcomes is what became of posted findings whose merge requests
+	// closed in the period (issue #179).
+	Outcomes OutcomeSummary `json:"outcomes"`
 }
 
 // ImpactPoint is one trend bucket.
@@ -380,14 +383,16 @@ func recordImpact(ctx context.Context, tx pgx.Tx, j Job) error {
 	// after a push reports the ones still there again.
 	var fresh []ReviewFinding
 	seen := map[string]bool{}
+	profile := resultProfile(j.Result)
 	for _, f := range ReviewFindings(j.Result) {
 		if seen[f.Key] {
 			continue
 		}
 		seen[f.Key] = true
 		tag, err := tx.Exec(ctx, `
-			INSERT INTO pr_findings (platform, host, repo, number, finding, first_at) VALUES ($1, $2, lower($3), $4, $5, $6)
-			ON CONFLICT DO NOTHING`, j.Platform, j.Host, j.Repo, j.Number, f.Key, j.Finished)
+			INSERT INTO pr_findings (platform, host, repo, number, finding, first_at, severity, category, model, profile)
+			VALUES ($1, $2, lower($3), $4, $5, $6, $7, $8, $9, $10)
+			ON CONFLICT DO NOTHING`, j.Platform, j.Host, j.Repo, j.Number, f.Key, j.Finished, f.Severity, f.Category, j.Model, profile)
 		if err != nil {
 			return err
 		}
@@ -557,6 +562,9 @@ func (p *Postgres) Impact(ctx context.Context, f ImpactFilter) (*Impact, error) 
 		return nil, err
 	}
 	out.Trend = SortedPoints(points)
+	if out.Outcomes, err = p.outcomes(ctx, f); err != nil {
+		return nil, err
+	}
 
 	if f.Top > 0 {
 		if out.TopByReviews, err = p.topRepos(ctx, `SELECT platform, host, repo, sum(reviews) FROM job_metrics
