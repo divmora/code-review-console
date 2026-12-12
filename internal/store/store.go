@@ -1052,6 +1052,8 @@ var migrations = []string{
 	);`,
 	diagramSQL,
 	labelsSQL,
+	// 27: findings counted once per merge request (issue #187).
+	uniqueFindingsSQL,
 }
 
 // approvalSQL adds jobs.approval and job_metrics.approvals, filled in

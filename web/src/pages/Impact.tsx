@@ -235,8 +235,8 @@ export default function ImpactPage() {
         <>
           <div className="tiles grid grid-cols-2 gap-3 md:grid-cols-4">
             <Tile value={fmtNum(d.prs_reviewed)} label="Merge requests reviewed" sub={fmtNum(d.review_runs) + " review runs" + (d.prs_with_diagram ? " · " + fmtNum(d.prs_with_diagram) + " with a flow diagram" : "")} to={reviewsLink(d, { state: "done" })} />
-            <Tile value={fmtNum(d.findings)} label="Findings raised" sub={sevSplit || undefined} to={d.findings ? reviewsLink(d, { severity: "any" }) : undefined} />
-            <Tile value={fmtNum(d.security_findings)} label="Security findings caught" sub="before merge, in review" to={d.security_findings ? reviewsLink(d, { category: "security" }) : undefined} />
+            <Tile value={fmtNum(d.findings)} label="Findings raised" sub={sevSplit || "once per merge request"} to={d.findings ? reviewsLink(d, { severity: "any" }) : undefined} />
+            <Tile value={fmtNum(d.security_findings)} label="Security findings raised" sub="in review, once per merge request" to={d.security_findings ? reviewsLink(d, { category: "security" }) : undefined} />
             <Tile value={d.first_reviews ? fmtDur(d.median_first_review_ms) : "–"} label="Median time to first review" sub={d.first_reviews ? "from the webhook, " + fmtNum(d.first_reviews) + " merge requests" : undefined} />
             <Tile value={fmtNum(d.active_repos)} label="Active repositories" />
             <Tile value={fmtNum(d.comments)} label="Comments posted" />
@@ -248,7 +248,7 @@ export default function ImpactPage() {
             <Locked feature="metrics">Longer periods, trends, breakdowns by repository and category, and the CSV/JSON export are part of the licensed console. The numbers above cover the last 30 days.</Locked>
           ) : (
             <>
-              <Section title="Reviews and findings" description={`Review runs and findings per ${d.granularity}.`}>
+              <Section title="Reviews and findings" description={`Review runs, and findings per ${d.granularity} when first raised on their merge request.`}>
                 <Legend items={[["reviews", "Review runs", "--st-done"]]} />
                 <JobsChart points={shown} granularity={d.granularity} series={[["reviews", "Review runs", "--st-done"]]} label={`Review runs per ${d.granularity}`} />
                 <Legend items={severities} />
@@ -280,7 +280,7 @@ export default function ImpactPage() {
         </>
       )}
       <Note>
-        Read from this console's own database; nothing leaves the installation. Findings are what reviews reported (questions aren't counted). Time to first review runs from the webhook to the first review's comments, including the wait after a push.
+        Read from this console's own database; nothing leaves the installation. Findings are what reviews reported (questions aren't counted), each counted once per merge request: a review run after a push that reports a finding again doesn't count it again. Time to first review runs from the webhook to the first review's comments, including the wait after a push.
         Findings acted on (fixed or resolved versus dismissed) needs signals from the code host and isn't tracked yet. Periods are whole UTC days or months; reviews stored before this version are counted from their saved results.
       </Note>
     </section>

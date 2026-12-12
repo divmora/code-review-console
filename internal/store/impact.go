@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"sort"
 	"strings"
@@ -14,7 +16,8 @@ import (
 // installation. Everything it reads is kept as rollups, like job_metrics,
 // so it covers the whole history even after old jobs are pruned:
 //
-//   - finding_metrics: findings per day and month, by severity and category
+//   - finding_metrics: findings per day and month, by severity and category,
+//     each counted once per merge request (pr_findings, issue #187)
 //   - reviewed_prs: each reviewed merge request, with its first review
 //   - pr_review_days: which merge requests were reviewed on which day
 //   - job_metrics.reviews: review runs (done is every finished job)
@@ -38,26 +41,70 @@ type FindingCount struct {
 // category. Questions are not findings. Unknown severities count as
 // "other", and a missing category as "other".
 func CountFindings(result json.RawMessage) []FindingCount {
+	return countByKind(ReviewFindings(result))
+}
+
+// ReviewFinding is one finding of a review result, with the key that
+// identifies it within its merge request across review runs.
+type ReviewFinding struct {
+	Key      string
+	Severity string
+	Category string
+}
+
+// ReviewFindings lists a review result's findings (not its questions),
+// with severities and categories normalized as CountFindings does.
+func ReviewFindings(result json.RawMessage) []ReviewFinding {
 	if len(result) == 0 {
 		return nil
 	}
 	var r struct {
 		Findings []struct {
-			Severity string `json:"severity"`
-			Category string `json:"category"`
-			Kind     string `json:"kind"`
+			Path        string `json:"path"`
+			Severity    string `json:"severity"`
+			Category    string `json:"category"`
+			Title       string `json:"title"`
+			Kind        string `json:"kind"`
+			Fingerprint string `json:"fingerprint"`
 		} `json:"findings"`
 	}
 	if json.Unmarshal(result, &r) != nil {
 		return nil
 	}
-	by := map[[2]string]int{}
-	var order [][2]string
+	out := make([]ReviewFinding, 0, len(r.Findings))
 	for _, f := range r.Findings {
 		if f.Kind == "question" {
 			continue
 		}
-		k := [2]string{normSeverity(f.Severity), normCategory(f.Category)}
+		out = append(out, ReviewFinding{Key: findingKey(f.Fingerprint, f.Path, f.Category, f.Title),
+			Severity: normSeverity(f.Severity), Category: normCategory(f.Category)})
+	}
+	return out
+}
+
+// findingKey identifies a finding within a merge request (issue #187):
+// the CLI's fingerprint, which it uses itself not to post a finding twice,
+// or for results without one, a hash of the file, category and title.
+// findingKeySQL computes the same from a stored result.
+func findingKey(fingerprint, path, category, title string) string {
+	if fp := strings.TrimSpace(fingerprint); fp != "" {
+		return fp
+	}
+	sum := sha256.Sum256([]byte(strings.ToLower(path) + "|" + strings.ToLower(strings.Trim(category, " ")) + "|" + strings.ToLower(strings.Trim(title, " "))))
+	return "t:" + hex.EncodeToString(sum[:16])
+}
+
+// findingKeySQL is findingKey for a finding f in SQL.
+const findingKeySQL = `coalesce(nullif(trim(f->>'fingerprint'), ''), 't:' || left(encode(sha256(convert_to(lower(coalesce(f->>'path', '')) || '|' ||
+	lower(trim(coalesce(f->>'category', ''))) || '|' || lower(trim(coalesce(f->>'title', ''))), 'UTF8')), 'hex'), 32))`
+
+// countByKind counts findings by severity and category, in the order
+// they first appear.
+func countByKind(fs []ReviewFinding) []FindingCount {
+	by := map[[2]string]int{}
+	var order [][2]string
+	for _, f := range fs {
+		k := [2]string{f.Severity, f.Category}
 		if by[k] == 0 {
 			order = append(order, k)
 		}
@@ -68,6 +115,20 @@ func CountFindings(result json.RawMessage) []FindingCount {
 		out = append(out, FindingCount{Severity: k[0], Category: k[1], Count: by[k]})
 	}
 	return out
+}
+
+// NewFindings is the findings of a review run that weren't reported for
+// the same merge request before: seen holds the keys already counted, and
+// is updated. A finding a later run reports again counts once (issue #187).
+func NewFindings(result json.RawMessage, seen map[string]bool) []FindingCount {
+	var fresh []ReviewFinding
+	for _, f := range ReviewFindings(result) {
+		if !seen[f.Key] {
+			seen[f.Key] = true
+			fresh = append(fresh, f)
+		}
+	}
+	return countByKind(fresh)
 }
 
 func normSeverity(s string) string {
@@ -252,6 +313,38 @@ const labelsSQL = `
 		PRIMARY KEY (day, platform, host, repo, number, label)
 	);`
 
+// uniqueFindingsSQL counts findings once per merge request (migration 27,
+// issue #187). pr_findings holds the findings counted for each merge
+// request. It is filled from the stored jobs, and finding_metrics loses
+// the findings that a stored job reported again for the same merge
+// request (rollups of jobs already pruned stay as they were).
+const uniqueFindingsSQL = `
+	CREATE TABLE pr_findings (
+		platform text NOT NULL,
+		host     text NOT NULL,
+		repo     text NOT NULL,
+		number   integer NOT NULL,
+		finding  text NOT NULL,
+		first_at timestamptz NOT NULL,
+		PRIMARY KEY (platform, host, repo, number, finding)
+	);
+	CREATE TEMP TABLE stored_findings ON COMMIT DROP AS
+	SELECT j.finished, j.platform, j.host, lower(j.repo) AS repo,
+		CASE WHEN lower(f->>'severity') IN ('critical', 'major', 'minor', 'nitpick') THEN lower(f->>'severity') ELSE 'other' END AS severity,
+		CASE WHEN coalesce(trim(f->>'category'), '') ~ '^[A-Za-z0-9_ -]{1,40}$' THEN lower(trim(f->>'category')) ELSE 'other' END AS category,
+		row_number() OVER (PARTITION BY j.platform, j.host, lower(j.repo), j.number, ` + findingKeySQL + ` ORDER BY j.finished, j.id, n) AS seq,
+		j.number, ` + findingKeySQL + ` AS finding
+	FROM jobs j, jsonb_array_elements(CASE WHEN jsonb_typeof(j.result->'findings') = 'array' THEN j.result->'findings' ELSE '[]'::jsonb END) WITH ORDINALITY AS x(f, n)
+	WHERE j.kind IN ('review', 'full review') AND j.state = 'done' AND coalesce(f->>'kind', '') <> 'question';
+	INSERT INTO pr_findings (platform, host, repo, number, finding, first_at)
+	SELECT platform, host, repo, number, finding, finished FROM stored_findings WHERE seq = 1;
+	UPDATE finding_metrics m SET findings = greatest(0, m.findings - s.n)
+	FROM (SELECT g, date_trunc(g, finished AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS bucket, platform, host, repo, severity, category, count(*) AS n
+		FROM stored_findings, unnest(ARRAY['day', 'month']) AS g WHERE seq > 1 GROUP BY 1, 2, 3, 4, 5, 6, 7) s
+	WHERE m.granularity = s.g AND m.bucket = s.bucket AND m.platform = s.platform AND m.host = s.host AND m.repo = s.repo
+		AND m.severity = s.severity AND m.category = s.category;
+	DELETE FROM finding_metrics WHERE findings = 0;`
+
 // LabelCount is how many merge requests got a label.
 type LabelCount struct {
 	Label string `json:"label"`
@@ -283,7 +376,26 @@ func recordImpact(ctx context.Context, tx pgx.Tx, j Job) error {
 	if !IsReview(j) {
 		return nil
 	}
-	for _, f := range CountFindings(j.Result) {
+	// Only findings not counted for this merge request before: a run
+	// after a push reports the ones still there again.
+	var fresh []ReviewFinding
+	seen := map[string]bool{}
+	for _, f := range ReviewFindings(j.Result) {
+		if seen[f.Key] {
+			continue
+		}
+		seen[f.Key] = true
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO pr_findings (platform, host, repo, number, finding, first_at) VALUES ($1, $2, lower($3), $4, $5, $6)
+			ON CONFLICT DO NOTHING`, j.Platform, j.Host, j.Repo, j.Number, f.Key, j.Finished)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 1 {
+			fresh = append(fresh, f)
+		}
+	}
+	for _, f := range countByKind(fresh) {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO finding_metrics (granularity, bucket, platform, host, repo, severity, category, findings)
 			SELECT g, date_trunc(g, $1::timestamptz AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', $2, $3, lower($4), $5, $6, $7

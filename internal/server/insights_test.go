@@ -72,7 +72,8 @@ func TestDashboardInsights(t *testing.T) {
 	if in == nil || strings.Contains(body, "payroll") {
 		t.Fatalf("insights missing, or another repository leaks: %s", body)
 	}
-	if in.Month.Reviews != 3 || in.Week.Reviews != 2 || in.Month.Comments != 6 || in.Week.Comments != 3 || in.Month.Findings["critical"] != 3 || in.Week.Findings["minor"] != 2 {
+	// MR 2's second run reports the same findings: they count once (issue #187).
+	if in.Month.Reviews != 3 || in.Week.Reviews != 2 || in.Month.Comments != 6 || in.Week.Comments != 3 || in.Month.Findings["critical"] != 2 || in.Week.Findings["minor"] != 1 {
 		t.Errorf("totals: week %+v month %+v", in.Week, in.Month)
 	}
 	if in.Week.Quality != 71 || in.Week.Security != 61 || in.Month.Scored != 3 || in.Month.Quality != (90+70+72)/3 {
