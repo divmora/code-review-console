@@ -14,6 +14,7 @@ import { Separator } from "@/components/ui/separator";
 import { stickyEnd, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { FailureBadges, FailureList, type FailureGroup } from "../hosterr";
 
 type Host = {
   id: number; platform: "github" | "gitlab" | "bitbucket"; host: string; base_url: string; name: string; enabled: boolean;
@@ -24,6 +25,8 @@ type Host = {
   // Tuning, or the token user found by the last check).
   mention?: string; mention_source?: "host" | "settings" | "token";
   credentials: Cred[];
+  // Code host errors in the last week's reviews, by kind (issue #190).
+  failures?: FailureGroup[];
 };
 
 // Cred is a credential covering a group or pattern of a host instead of the
@@ -679,6 +682,7 @@ export default function Hosts() {
   const [editing, setEditing] = useState<number | null>(null); // 0 = new
   const [hooks, setHooks] = useState<number | null>(null);
   const [creds, setCreds] = useState<number | null>(null);
+  const [fails, setFails] = useState<number | null>(null);
   const [tests, setTests] = useState<Record<number, HostCheck & { pending?: boolean }>>({});
   const load = () => get<{ mode: string; key_env?: string; hosts: Host[] }>("/admin/api/hosts").then(setData).catch((e) => toast(errMsg(e), true));
   useEffect(() => {
@@ -703,6 +707,7 @@ export default function Hosts() {
   const editHost = editing ? data?.hosts.find((h) => h.id === editing) ?? null : null;
   const hooksHost = hooks ? data?.hosts.find((h) => h.id === hooks) ?? null : null;
   const credsHost = creds ? data?.hosts.find((h) => h.id === creds) ?? null : null;
+  const failsHost = fails ? data?.hosts.find((h) => h.id === fails) ?? null : null;
   return (
     <section className="grid gap-4">
       <Toolbar>
@@ -755,6 +760,7 @@ export default function Hosts() {
                         )}
                       </div>
                       {h.enabled && <TokenExpiryNote e={h.token_expiry} />}
+                      <FailureBadges groups={h.failures} onOpen={() => setFails(h.id)} />
                     </TableCell>
                     <TableCell className="align-top whitespace-normal">
                       <div className="flex flex-wrap gap-1">
@@ -831,6 +837,10 @@ export default function Hosts() {
 
       <SidePanel open={hooksHost !== null} onClose={() => setHooks(null)} title={hooksHost ? "Webhooks: " + hooksHost.name : ""} description="Each webhook has its own URL and secret." wide>
         {hooksHost && <HostWebhooks key={hooksHost.id} host={hooksHost} managed={managed} onChanged={load} />}
+      </SidePanel>
+
+      <SidePanel open={failsHost !== null} onClose={() => setFails(null)} title={failsHost ? "Errors: " + failsHost.name : ""} description="Code host errors in reviews over the last 7 days, by kind, and how to fix them." wide>
+        {failsHost && <FailureList groups={failsHost.failures ?? []} host={failsHost.host} />}
       </SidePanel>
 
       <SidePanel open={credsHost !== null} onClose={() => setCreds(null)} title={credsHost ? "Credentials: " + credsHost.name : ""} description="Tokens for groups or patterns, used instead of the host's own." wide>

@@ -99,6 +99,8 @@ export type Repo = {
   // The dashboards that pick the repository out (issue #155); those with
   // every repository aren't listed.
   dashboards?: { id: number; slug: string; title: string }[];
+  // The code host error its reviews hit most in the last week (issue #190).
+  host_error?: { kind: string; title: string; summary: string; fix?: string; count: number; last: string; raw: string };
 };
 
 export type Rule = {
