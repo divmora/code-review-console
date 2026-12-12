@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ExternalLink, Play, Search } from "lucide-react";
+import { ChevronRight, ExternalLink, Play, Search } from "lucide-react";
 import { get, post, qs } from "../api";
 import JobsChart, { fillBuckets, Metrics, series } from "../Chart";
 import { avg, ScoreChart, ScoreChips, ScoreKind, ScoreLegend, Scores, ScoreSums, scoreKinds } from "../scores";
@@ -73,6 +73,99 @@ function ApprovalMark({ a }: { a?: string }) {
 
 const severityKind: Record<string, "off" | "warn" | "idle"> = { critical: "off", major: "warn", minor: "idle", nitpick: "idle" };
 
+// Finding is one inline finding from the CLI's result. verdict,
+// verdict_reason and url come from code-review-bot 0.11+; older results
+// lack them.
+type Finding = {
+  path: string; start_line: number; end_line: number; severity: string; category: string; title: string;
+  body?: string; suggestion?: string; confidence?: number; source?: string; kind?: string;
+  verdict?: string; verdict_reason?: string; url?: string;
+};
+
+const verdicts: Record<string, { label: string; kind: "on" | "warn" | "idle"; title: string }> = {
+  confirmed: { label: "confirmed", kind: "on", title: "The verifier agreed with this finding" },
+  question: { label: "asked as a question", kind: "idle", title: "The verifier said it depends on something the code doesn't show" },
+  false_positive: { label: "disputed", kind: "warn", title: "The verifier called it a false positive; it was kept and posted as a question" },
+  speculative: { label: "disputed (speculative)", kind: "warn", title: "The verifier called it speculative; it was kept and posted as a question" },
+};
+
+function lines(f: Finding) {
+  return f.start_line && f.start_line !== f.end_line ? `${f.start_line}–${f.end_line}` : String(f.end_line);
+}
+
+// FindingItem is a finding that expands to its body, suggestion, the
+// verifier's verdict and a link to its discussion (issue #186).
+function FindingItem({ f, verified, prURL }: { f: Finding; verified: boolean; prURL?: string }) {
+  const [open, setOpen] = useState(false);
+  const vd = f.verdict ? verdicts[f.verdict] ?? { label: f.verdict, kind: "idle" as const, title: "" } : null;
+  return (
+    <div className="finding rounded-md border">
+      <button type="button" className="flex w-full items-start gap-2 p-3 text-left hover:bg-muted/50" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <ChevronRight className={"mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform" + (open ? " rotate-90" : "")} />
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium">{(f.kind === "question" ? "❓ " : "") + f.title}</span>
+          <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <StateBadge kind={severityKind[f.severity] ?? "idle"}>{f.severity}</StateBadge>
+            <Badge variant="outline" className="font-normal">
+              {f.category}
+            </Badge>
+            {vd && (
+              <StateBadge kind={vd.kind} title={vd.title}>
+                {vd.label}
+              </StateBadge>
+            )}
+            <span className="font-mono">
+              {f.path}:{f.end_line}
+            </span>
+          </span>
+        </span>
+      </button>
+      {open && (
+        <div className="grid gap-3 border-t p-3">
+          {f.body ? <p className="leading-relaxed whitespace-pre-wrap">{f.body}</p> : <p className="text-muted-foreground">No description.</p>}
+          {f.suggestion && (
+            <div>
+              <div className="mb-1 text-xs text-muted-foreground">
+                Suggested change · <span className="font-mono">{f.path}:{lines(f)}</span>
+              </div>
+              <pre className="overflow-x-auto rounded-md border bg-muted/40 p-2 font-mono text-xs" aria-label="Suggested change">
+                {f.suggestion.replace(/\n$/, "").split("\n").map((l, i) => (
+                  <div key={i} className="text-success">
+                    {"+ " + l}
+                  </div>
+                ))}
+              </pre>
+            </div>
+          )}
+          {f.source === "verifier" ? (
+            <p className="text-xs text-muted-foreground">Added by the verifier: the first review missed it.</p>
+          ) : vd ? (
+            <p className="text-xs text-muted-foreground">
+              Verifier: <span className="text-foreground">{vd.label}</span>
+              {f.verdict_reason ? " — " + f.verdict_reason : ""}
+            </p>
+          ) : verified ? (
+            <p className="text-xs text-muted-foreground">No verdict recorded for this finding (reviews by code-review-bot before 0.11 don't keep one).</p>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            {f.url ? (
+              <a href={f.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
+                Open discussion <ExternalLink className="size-3" />
+              </a>
+            ) : prURL ? (
+              <a href={prURL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline" title="This review didn't record where the comment was posted">
+                Open merge request <ExternalLink className="size-3" />
+              </a>
+            ) : null}
+            {typeof f.confidence === "number" && f.confidence > 0 && <span>confidence {Math.round(f.confidence * 100)}%</span>}
+            {f.source === "secret-scan" && <span>found by the secret scanner</span>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }) {
   const toast = useToast();
   const [d, setD] = useState<Job | null>(null);
@@ -118,19 +211,8 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
           <div>
             <h3 className="mb-2 font-semibold">{(r.findings || []).length ? `Findings (${r.findings.length})` : "No findings"}</h3>
             <div className="grid gap-2">
-              {(r.findings || []).map((f: any, i: number) => (
-                <div className="finding rounded-md border p-3" key={i}>
-                  <div className="font-medium">{(f.kind === "question" ? "❓ " : "") + f.title}</div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                    <StateBadge kind={severityKind[f.severity] ?? "idle"}>{f.severity}</StateBadge>
-                    <Badge variant="outline" className="font-normal">
-                      {f.category}
-                    </Badge>
-                    <span className="font-mono">
-                      {f.path}:{f.end_line}
-                    </span>
-                  </div>
-                </div>
+              {(r.findings || []).map((f: Finding, i: number) => (
+                <FindingItem key={i} f={f} verified={!!v?.ran} prURL={d.url} />
               ))}
             </div>
           </div>
