@@ -4,7 +4,8 @@ import { Plus } from "lucide-react";
 import { del, get, post, put } from "../api";
 import { ago } from "../format";
 import type { Repo, Rule } from "../types";
-import { Chips, Empty, errMsg, Field, FormGrid, Locked, NativeSelect, Note, Panel, SettingsEditor, settingsChips, SidePanel, Sub, Toolbar, Tri, useConfirm, useFeature, useToast } from "../ui";
+import { HostSelect, pickTarget, useCodeHosts } from "../hostpick";
+import { Chips, Empty, errMsg, Field, FormGrid, Locked, Note, Panel, SettingsEditor, settingsChips, SidePanel, Sub, Toolbar, Tri, useConfirm, useFeature, useToast } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -63,14 +64,23 @@ export default function Rules() {
   const [repos, setRepos] = useState<Repo[]>([]);
   const [editing, setEditing] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState({ platform: "gitlab", host: "", pattern: "", enabled: null as boolean | null });
+  const [form, setForm] = useState({ platform: "", host: "", pattern: "", enabled: null as boolean | null });
+  const codeHosts = useCodeHosts();
+  // Platform and host come from the configured code hosts (issue #182):
+  // the one asked for (the Repositories shortcut) when configured, else
+  // the first.
+  useEffect(() => {
+    if (!codeHosts) return;
+    setForm((f) => ({ ...f, platform: "", host: "", ...pickTarget(codeHosts, f) }));
+  }, [codeHosts]);
   const reloadRepos = () => get<Repo[]>("/admin/api/repos").then((r) => setRepos(r || []));
   // /rules?new=1&platform=…&host=…&pattern=… opens Add rule prefilled (the
   // "Create a rule for this group" shortcut on Repositories), set to enable.
   const [params, setParams] = useSearchParams();
   useEffect(() => {
     if (params.get("new") !== "1") return;
-    setForm({ platform: params.get("platform") || "gitlab", host: params.get("host") || "", pattern: params.get("pattern") || "", enabled: true });
+    const want = { platform: params.get("platform") || "", host: params.get("host") || "" };
+    setForm({ ...(codeHosts ? pickTarget(codeHosts, want) || { platform: "", host: "" } : want), pattern: params.get("pattern") || "", enabled: true });
     setAdding(true);
     setParams({}, { replace: true });
   }, []);
@@ -207,14 +217,8 @@ export default function Rules() {
             <DialogDescription>After adding it, set its options.</DialogDescription>
           </DialogHeader>
           <FormGrid className="lg:grid-cols-2">
-            <Field label="Platform">
-              <NativeSelect value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })}>
-                <option value="gitlab">GitLab</option>
-                <option value="github">GitHub</option>
-              </NativeSelect>
-            </Field>
-            <Field label="Host">
-              <Input placeholder="gitlab.com" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} />
+            <Field label="Code host" className="sm:col-span-2">
+              <HostSelect hosts={codeHosts} value={form.platform ? form : null} onChange={(t) => setForm({ ...form, ...t })} />
             </Field>
             <Field label="Group, owner or pattern" className="sm:col-span-2">
               <Input placeholder="empty = whole host · acme · acme/svc-*" value={form.pattern} onChange={(e) => setForm({ ...form, pattern: e.target.value })} />
@@ -227,7 +231,9 @@ export default function Rules() {
             <Button variant="outline" onClick={() => setAdding(false)}>
               Cancel
             </Button>
-            <Button onClick={add}>Add rule</Button>
+            <Button onClick={add} disabled={!form.platform}>
+              Add rule
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

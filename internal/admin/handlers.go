@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -382,16 +383,55 @@ type createReq struct {
 	Mode     string `json:"mode"`
 }
 
-// target validates platform and host, filling the default host.
-func target(platform, host string) (string, string, bool) {
+// platformNames are the platforms repositories, rules and learnings can
+// be on, as the admin panel names them.
+var platformNames = map[string]string{hosts.GitHub: "GitHub", hosts.GitLab: "GitLab", hosts.Bitbucket: "Bitbucket"}
+
+// publicHosts are each platform's public web host.
+var publicHosts = map[string]string{hosts.GitHub: "github.com", hosts.GitLab: "gitlab.com", hosts.Bitbucket: "bitbucket.org"}
+
+// target validates platform and host against the configured code hosts
+// (issue #182): a repository, rule or learning on a host the console has
+// no code host for never gets a webhook, so it is refused instead of
+// being saved to do nothing. An empty host is the platform's only
+// configured host, or its public host when it has none (then refused
+// unless that is configured). Disabled hosts count as configured: turning
+// one back on makes them work. With no host registry only the syntax is
+// checked.
+func (a *Admin) target(platform, host string) (string, string, error) {
+	name, ok := platformNames[platform]
+	if !ok {
+		return "", "", errors.New("platform must be github, gitlab or bitbucket")
+	}
 	host = strings.ToLower(strings.TrimSpace(host))
-	if platform != "github" && platform != "gitlab" {
-		return "", "", false
+	var configured []string
+	if a.Hosts != nil {
+		for _, h := range a.Hosts.All() {
+			if h.Platform == platform {
+				configured = append(configured, strings.ToLower(h.Host))
+			}
+		}
 	}
 	if host == "" {
-		host = map[string]string{"github": "github.com", "gitlab": "gitlab.com"}[platform]
+		switch len(configured) {
+		case 0:
+			host = publicHosts[platform]
+		case 1:
+			host = configured[0]
+		default:
+			return "", "", fmt.Errorf("pick a host: %s has %d code hosts (%s)", name, len(configured), strings.Join(configured, ", "))
+		}
 	}
-	return platform, host, hostRe.MatchString(host)
+	if !hostRe.MatchString(host) {
+		return "", "", errors.New("host must be a host name, such as " + publicHosts[platform])
+	}
+	if a.Hosts == nil || slices.Contains(configured, host) {
+		return platform, host, nil
+	}
+	if len(configured) == 0 {
+		return "", "", fmt.Errorf("no %s code host is configured: add %s under Code hosts first, or it never sends a webhook", name, host)
+	}
+	return "", "", fmt.Errorf("%s is not a configured %s code host (%s): add it under Code hosts first, or it never sends a webhook", host, name, strings.Join(configured, ", "))
 }
 
 func (a *Admin) apiCreateRepo(w http.ResponseWriter, r *http.Request, s *store.Session) {
@@ -400,16 +440,18 @@ func (a *Admin) apiCreateRepo(w http.ResponseWriter, r *http.Request, s *store.S
 		return
 	}
 	req.Path = strings.Trim(strings.TrimSpace(req.Path), "/")
-	req.Host = strings.ToLower(strings.TrimSpace(req.Host))
-	if req.Platform != "github" && req.Platform != "gitlab" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "platform must be github or gitlab"})
+	platform, host, err := a.target(req.Platform, req.Host)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if req.Host == "" {
-		req.Host = map[string]string{"github": "github.com", "gitlab": "gitlab.com"}[req.Platform]
-	}
-	if !hostRe.MatchString(req.Host) || !validPath(req.Path) || (req.Platform == "github" && strings.Count(req.Path, "/") != 1) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "use owner/repo for GitHub or group/[subgroup/]project for GitLab"})
+	req.Platform, req.Host = platform, host
+	if !validPath(req.Path) || (req.Platform != hosts.GitLab && strings.Count(req.Path, "/") != 1) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": map[string]string{
+			hosts.GitHub:    "use owner/repo for GitHub",
+			hosts.GitLab:    "use group/[subgroup/]project for GitLab",
+			hosts.Bitbucket: "use workspace/repo for Bitbucket",
+		}[req.Platform]})
 		return
 	}
 	if req.Mode == "" {
@@ -550,9 +592,9 @@ func (a *Admin) apiCreateRule(w http.ResponseWriter, r *http.Request, s *store.S
 	if !decode(w, r, &req) {
 		return
 	}
-	platform, host, ok := target(req.Platform, req.Host)
-	if !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "platform must be github or gitlab, with a valid host"})
+	platform, host, err := a.target(req.Platform, req.Host)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	pattern, err := store.NormalizePattern(req.Pattern)
@@ -1567,12 +1609,9 @@ func (a *Admin) apiCreateLearning(w http.ResponseWriter, r *http.Request, s *sto
 	if !decode(w, r, &req) {
 		return
 	}
-	platform, host, ok := target(req.Platform, req.Host)
-	if !ok && req.Platform == "bitbucket" {
-		platform, host, ok = "bitbucket", firstNonEmpty(strings.ToLower(strings.TrimSpace(req.Host)), "bitbucket.org"), true
-	}
-	if !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "platform must be github, gitlab or bitbucket, with a valid host"})
+	platform, host, err := a.target(req.Platform, req.Host)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	if err := req.check(); err != nil {

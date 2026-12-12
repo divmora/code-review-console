@@ -5,6 +5,7 @@ import type { Dashboard } from "./Dashboards";
 import { APIError, del, get, post, put } from "../api";
 import { ago } from "../format";
 import type { Access, Overrides, Repo } from "../types";
+import { HostSelect, pickTarget, useCodeHosts } from "../hostpick";
 import { Chips, Empty, errMsg, Field, FormGrid, NativeSelect, Note, Panel, SettingsEditor, settingsChips, SidePanel, StateBadge, Sub, Toolbar, useConfirm, useFeature, useMe, useToast } from "../ui";
 import { avg, ScoreChart, ScoreChips, ScoreLegend, Scores, ScoreSums, scoreKinds, Sparkline } from "../scores";
 import { fillBuckets, Metrics } from "../Chart";
@@ -46,6 +47,8 @@ function groupOf(path: string): string {
 }
 
 // ruleLink opens Add rule on the Rules page, prefilled for a group.
+const pathHint: Record<string, string> = { github: "owner/repo", gitlab: "group/subgroup/project", bitbucket: "workspace/repo" };
+
 const ruleLink = (r: { platform: string; host: string }, group: string) =>
   "/rules?" + new URLSearchParams({ new: "1", platform: r.platform, host: r.host, pattern: group }).toString();
 
@@ -233,7 +236,13 @@ export default function Repositories() {
   const rulesOK = useFeature("rules");
   const [editing, setEditing] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState({ platform: "github", host: "", path: "", mode: "enabled" });
+  const [form, setForm] = useState({ platform: "", host: "", path: "", mode: "enabled" });
+  const codeHosts = useCodeHosts();
+  // Default to the first configured host once they load (issue #182).
+  useEffect(() => {
+    const t = codeHosts && !form.platform ? pickTarget(codeHosts) : null;
+    if (t) setForm((f) => ({ ...f, ...t }));
+  }, [codeHosts]);
   // listed is the repository Add found already listed: it is left as it
   // is, and the dialog offers to open it instead (issue #181).
   const [listed, setListed] = useState<Repo | null>(null);
@@ -638,17 +647,11 @@ export default function Repositories() {
             <DialogDescription>Repositories also appear by themselves when they send their first webhook.</DialogDescription>
           </DialogHeader>
           <FormGrid className="lg:grid-cols-2">
-            <Field label="Platform">
-              <NativeSelect value={form.platform} onChange={(e) => setField({ platform: e.target.value })}>
-                <option value="github">GitHub</option>
-                <option value="gitlab">GitLab</option>
-              </NativeSelect>
-            </Field>
-            <Field label="Host">
-              <Input placeholder="github.com" value={form.host} onChange={(e) => setField({ host: e.target.value })} />
+            <Field label="Code host" className="sm:col-span-2">
+              <HostSelect hosts={codeHosts} value={form.platform ? form : null} onChange={(t) => setField(t)} />
             </Field>
             <Field label="Repository path" className="sm:col-span-2">
-              <Input placeholder="owner/repo or group/sub/project" value={form.path} onChange={(e) => setField({ path: e.target.value })} />
+              <Input placeholder={pathHint[form.platform] || "owner/repo"} value={form.path} onChange={(e) => setField({ path: e.target.value })} />
             </Field>
             <Field label="Reviews">
               <NativeSelect value={form.mode} onChange={(e) => setField({ mode: e.target.value })}>
@@ -671,7 +674,7 @@ export default function Repositories() {
             <Button variant="outline" onClick={() => setAdding(false)}>
               Cancel
             </Button>
-            {listed ? <Button onClick={openListed}>Open {listed.path}</Button> : <Button onClick={add}>Add</Button>}
+            {listed ? <Button onClick={openListed}>Open {listed.path}</Button> : <Button onClick={add} disabled={!form.platform}>Add</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>
