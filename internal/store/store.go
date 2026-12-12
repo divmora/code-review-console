@@ -1272,14 +1272,45 @@ func (p *Postgres) DeleteRepo(ctx context.Context, id int64, actor string) error
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	// The dashboards it is attached to lose it (ON DELETE CASCADE) and
+	// don't get it back if it reappears: record them, with its settings,
+	// in the audit entry (issue #180).
+	rows, err := tx.Query(ctx, `SELECT d.slug, d.title FROM dashboard_repos dr JOIN dashboards d ON d.id = dr.dashboard_id
+		WHERE dr.repo_id = $1 ORDER BY d.title, d.slug`, id)
+	if err != nil {
+		return err
+	}
+	dashboards := []map[string]string{}
+	for rows.Next() {
+		var slug, title string
+		if err := rows.Scan(&slug, &title); err != nil {
+			rows.Close()
+			return err
+		}
+		dashboards = append(dashboards, map[string]string{"slug": slug, "title": title})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	r, err := scanRepo(tx.QueryRow(ctx, `DELETE FROM repos WHERE id=$1 RETURNING `+repoCols, id))
 	if err != nil {
 		return err
 	}
-	if err := audit(ctx, tx, actor, "repo.delete", repoTarget(r), map[string]any{"mode": r.Mode}); err != nil {
+	if err := audit(ctx, tx, actor, "repo.delete", repoTarget(r), deleteDetail(r, dashboards)); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// deleteDetail is a repo.delete audit entry's detail: what the removal
+// lost, so an admin can put it back by hand (issue #180).
+func deleteDetail(r *Repo, dashboards []map[string]string) map[string]any {
+	d := map[string]any{"mode": r.Mode, "settings": r.Settings}
+	if len(dashboards) > 0 {
+		d["dashboards"] = dashboards
+	}
+	return d
 }
 
 const ruleCols = `id, platform, host, pattern, enabled, require_reviewer, skip_branch_sync, score_labels, commit_status, approve, settings, updated_at, updated_by`

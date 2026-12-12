@@ -548,6 +548,10 @@ func TestDashboardsStore(t *testing.T) {
 		if e.Target == slug {
 			seen[e.Action] = true
 		}
+		// The removal records the dashboards it left (issue #180).
+		if e.Action == "repo.delete" && e.Target == repoTarget(r1) && !strings.Contains(string(e.Detail), `"dashboards": [{"slug": "`+slug+`", "title": "FMS team"}]`) {
+			t.Errorf("repo.delete detail: %s", e.Detail)
+		}
 		if strings.Contains(string(e.Detail), "abc123hash") {
 			t.Errorf("the audit log has the token hash: %s", e.Detail)
 		}

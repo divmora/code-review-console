@@ -267,12 +267,23 @@ type repoView struct {
 	// HostError is the code host error the repository's reviews hit most
 	// in the last week (issue #190); nil when none.
 	HostError *repoFailure `json:"host_error,omitempty"`
+	// IfRemoved is whether it would still be reviewed after Remove, when
+	// it reappears as Inherit with no settings of its own (issue #180).
+	IfRemoved removedView `json:"if_removed"`
 }
 
 type repoDashboard struct {
 	ID    int64  `json:"id"`
 	Slug  string `json:"slug"`
 	Title string `json:"title"`
+	// Attached: the dashboard lists the repository itself and none of its
+	// patterns covers it, so removing the repository takes it off for good.
+	Attached bool `json:"attached,omitempty"`
+}
+
+type removedView struct {
+	Enabled bool   `json:"enabled"`
+	Source  string `json:"source"`
 }
 
 func (a *Admin) view(ctx context.Context, repos []store.Repo) ([]repoView, error) {
@@ -285,14 +296,21 @@ func (a *Admin) view(ctx context.Context, repos []store.Repo) ([]repoView, error
 		rules = nil // group and pattern rules are a paid feature
 	}
 	type scoped struct {
-		d     repoDashboard
-		scope dashboards.Scope
+		d        repoDashboard
+		scope    dashboards.Scope
+		patterns dashboards.Scope // the patterns alone: what survives a removal
+		attached map[int64]bool
 	}
 	var ds []scoped
 	if list, err := a.dashboards().List(ctx); err == nil {
 		for _, d := range list {
 			if !d.AllRepos && d.ID != 0 {
-				ds = append(ds, scoped{repoDashboard{ID: d.ID, Slug: d.Slug, Title: d.Title}, dashboards.ScopeOf(d)})
+				x := scoped{repoDashboard{ID: d.ID, Slug: d.Slug, Title: d.Title}, dashboards.ScopeOf(d),
+					dashboards.ScopeOf(dashboards.Dashboard{Patterns: d.Patterns}), map[int64]bool{}}
+				for _, r := range d.Repos {
+					x.attached[r.ID] = true
+				}
+				ds = append(ds, x)
 			}
 		}
 	}
@@ -300,10 +318,14 @@ func (a *Admin) view(ctx context.Context, repos []store.Repo) ([]repoView, error
 	out := make([]repoView, 0, len(repos))
 	for _, r := range repos {
 		v := repoView{Repo: r, Effective: store.Resolve(r, rules, eff.Base()), Credential: a.credentialOf(r)}
+		gone := store.Resolve(store.Repo{Platform: r.Platform, Host: r.Host, Path: r.Path, Mode: store.ModeInherit}, rules, eff.Base())
+		v.IfRemoved = removedView{Enabled: gone.Enabled, Source: gone.Source}
 		v.HostError = fails.repos[strings.ToLower(r.Platform+":"+r.Host+":"+r.Path)]
 		for _, x := range ds {
 			if x.scope.Covers(r.Platform, r.Host, r.Path) {
-				v.Dashboards = append(v.Dashboards, x.d)
+				d := x.d
+				d.Attached = x.attached[r.ID] && !x.patterns.Covers(r.Platform, r.Host, r.Path)
+				v.Dashboards = append(v.Dashboards, d)
 			}
 		}
 		out = append(out, v)
