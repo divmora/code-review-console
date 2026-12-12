@@ -34,6 +34,9 @@ type Meta struct {
 	Trigger  string `json:"trigger"` // push, command, ui
 	// RequestedBy is the admin who triggered the job from the UI.
 	RequestedBy string `json:"requested_by,omitempty"`
+	// Head is the commit a push asked to review, when the webhook named
+	// it (issue #188).
+	Head string `json:"head,omitempty"`
 }
 
 // Report is filled in by a running job.
@@ -92,15 +95,43 @@ type Job struct {
 	// full review stays full).
 	Merge func(older *Job)
 	Run   func(ctx context.Context, rep *Report) error
-	Delay time.Duration
-	Label string
+	// Supersedes reports whether this job makes the running job of the
+	// same key pointless (a push of a newer commit, issue #188). The
+	// running job's context is then cancelled with a *Superseded cause;
+	// Run sees it with context.Cause.
+	Supersedes func(running *Job) *Superseded
+	Delay      time.Duration
+	Label      string
 	// Durable is the ID of the job's saved copy in the database, so a
 	// waiting job survives a restart ("" = not saved).
 	Durable string
 }
 
+// Superseded is the cancel cause of a running job a newer one replaced.
+type Superseded struct {
+	// By is the newer commit, Reason what to show ("superseded by ...").
+	By, Reason string
+}
+
+func (e *Superseded) Error() string { return e.Reason }
+
+// SupersededBy is the cause ctx was cancelled with, when a newer job
+// superseded the running one, or nil.
+func SupersededBy(ctx context.Context) *Superseded {
+	var s *Superseded
+	if errors.As(context.Cause(ctx), &s) {
+		return s
+	}
+	return nil
+}
+
 // ErrQueueFull is returned when too many jobs are pending.
 var ErrQueueFull = errors.New("review queue is full")
+
+type activeJob struct {
+	job    *Job
+	cancel context.CancelCauseFunc
+}
 
 type pending struct {
 	job     *Job
@@ -122,13 +153,18 @@ type Queue struct {
 	nextID  int64
 	pending map[string]*pending
 	running map[string]*Record
-	history []Record // newest last, capped at keep
-	closed  bool
-	ready   chan string
-	wg      sync.WaitGroup
-	ctx     context.Context
-	cancel  context.CancelFunc
-	started time.Time
+	// active is the running job and its cancel, per key.
+	active map[string]activeJob
+	// lastDone is when the last completed run of a key started, for the
+	// minimum interval between automatic reviews (issue #188).
+	lastDone map[string]time.Time
+	history  []Record // newest last, capped at keep
+	closed   bool
+	ready    chan string
+	wg       sync.WaitGroup
+	ctx      context.Context
+	cancel   context.CancelFunc
+	started  time.Time
 
 	// OnFinish, when set, is called (outside the lock) with every finished
 	// job, e.g. to persist it.
@@ -148,6 +184,7 @@ func NewQueue(workers, limit int, timeout time.Duration, history int, logger *sl
 	q := &Queue{
 		logger: logger, timeout: timeout, limit: limit, keep: history,
 		pending: map[string]*pending{}, running: map[string]*Record{},
+		active: map[string]activeJob{}, lastDone: map[string]time.Time{},
 		ready: make(chan string, readyCap), ctx: ctx, cancel: cancel, started: time.Now(),
 		shrink: make(chan struct{}, 64),
 	}
@@ -238,6 +275,7 @@ func (q *Queue) Submit(j *Job) error {
 		return errors.New("queue is shutting down")
 	}
 	now := time.Now()
+	q.supersede(j)
 	if p, ok := q.pending[j.Key]; ok {
 		if j.Merge != nil {
 			j.Merge(p.job)
@@ -262,6 +300,28 @@ func (q *Queue) Submit(j *Job) error {
 	q.pending[j.Key] = &pending{job: j, readyAt: rec.ReadyAt, rec: rec}
 	q.schedule(j.Key, j.Delay)
 	return nil
+}
+
+// supersede cancels the running job of j's key when j makes it pointless.
+// mu must be held.
+func (q *Queue) supersede(j *Job) {
+	a, ok := q.active[j.Key]
+	if !ok || j.Supersedes == nil {
+		return
+	}
+	if why := j.Supersedes(a.job); why != nil {
+		q.logger.Info("running job superseded", "job", a.job.Label, "reason", why.Reason)
+		a.cancel(why)
+		delete(q.active, j.Key) // cancel once
+	}
+}
+
+// LastDone is when the last completed run of key started (zero if none
+// since this replica started).
+func (q *Queue) LastDone(key string) time.Time {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.lastDone[key]
 }
 
 func (q *Queue) schedule(key string, d time.Duration) {
@@ -335,20 +395,30 @@ func (q *Queue) runKey(key string) {
 	q.running[key] = rec
 	timeout := q.timeout
 	started := *rec
+	base, stop := context.WithCancelCause(q.ctx)
+	q.active[key] = activeJob{job: p.job, cancel: stop}
 	q.mu.Unlock()
 	if q.OnStart != nil {
 		q.OnStart(started)
 	}
 
-	ctx, cancel := context.WithTimeout(q.ctx, timeout)
+	ctx, cancel := context.WithTimeout(base, timeout)
 	var rep Report
 	err := safeRun(ctx, p.job, &rep)
+	sup := SupersededBy(ctx)
 	cancel()
+	stop(nil)
 
 	q.mu.Lock()
+	delete(q.active, key)
 	rec.Finished = time.Now()
 	rec.Report = rep
 	switch {
+	case sup != nil && (err != nil || rep.Skipped):
+		// Stopped for a newer commit: not a failure (issue #188).
+		rec.State = Skipped
+		rec.Skipped, rec.Note = true, sup.Reason
+		err = nil
 	case err != nil:
 		rec.State = Failed
 		rec.Error = err.Error()
@@ -356,6 +426,14 @@ func (q *Queue) runKey(key string) {
 		rec.State = Skipped
 	default:
 		rec.State = Done
+		q.lastDone[key] = rec.Started
+		if len(q.lastDone) > 10000 { // forget old ones
+			for k, t := range q.lastDone {
+				if time.Since(t) > 24*time.Hour {
+					delete(q.lastDone, k)
+				}
+			}
+		}
 	}
 	delete(q.running, key)
 	q.history = append(q.history, *rec)
@@ -397,8 +475,8 @@ func toString(v any) string {
 	return "unknown"
 }
 
-// Cancel drops a pending job (not a running one: a review is never
-// stopped mid-post) and records it as skipped with the reason. It reports
+// Cancel drops a pending job (not a running one: only a job's Supersedes
+// stops a running one, issue #188) and records it as skipped with the reason. It reports
 // whether a job was cancelled.
 func (q *Queue) Cancel(key, reason string) bool {
 	q.mu.Lock()

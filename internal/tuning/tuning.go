@@ -56,6 +56,11 @@ type Settings struct {
 	// pushes collapse into one review. Go durations ("20m", "30s").
 	JobTimeout string `json:"job_timeout"`
 	Debounce   string `json:"debounce"`
+	// MinInterval is the least time between automatic reviews of one pull
+	// request (issue #188): a later push waits until it has passed since
+	// the last review started. "" or "0s" is off. "@bot review" and the
+	// admin panel don't wait.
+	MinInterval string `json:"min_review_interval,omitempty"`
 	// History is how many finished jobs the dashboard keeps in memory.
 	History int `json:"history"`
 	// BotName is the default mention handle (@<bot_name> review) for hosts
@@ -252,6 +257,15 @@ func (s Settings) DebounceDuration() time.Duration {
 	return DefaultDebounce
 }
 
+// MinIntervalDuration is the least time between automatic reviews of a
+// pull request (0: off).
+func (s Settings) MinIntervalDuration() time.Duration {
+	if d, err := time.ParseDuration(s.MinInterval); err == nil && d > 0 {
+		return d
+	}
+	return 0
+}
+
 // DashboardTokenOK reports whether token is the dashboard token and has
 // not expired (false when none is set).
 func (s Settings) DashboardTokenOK(token string) bool {
@@ -340,6 +354,11 @@ func (s Settings) Validate(profiles map[string]bool) error {
 	}
 	if d, err := time.ParseDuration(s.Debounce); err != nil || d < 0 || d > time.Hour {
 		return fmt.Errorf("debounce %q: want a duration between 0s and 1h, such as 30s", s.Debounce)
+	}
+	if s.MinInterval != "" {
+		if d, err := time.ParseDuration(s.MinInterval); err != nil || d < 0 || d > 24*time.Hour {
+			return fmt.Errorf("minimum time between reviews %q: want a duration between 0s and 24h, such as 10m", s.MinInterval)
+		}
 	}
 	if s.History < 10 || s.History > 5000 {
 		return errors.New("dashboard history must be between 10 and 5000 jobs")
@@ -587,6 +606,7 @@ func tokenChange(hash, oldHash string) string {
 
 func clean(s Settings) Settings {
 	s.JobTimeout, s.Debounce, s.BotName = strings.TrimSpace(s.JobTimeout), strings.TrimSpace(s.Debounce), strings.TrimPrefix(strings.TrimSpace(s.BotName), "@")
+	s.MinInterval = strings.TrimSpace(s.MinInterval)
 	env := []string{}
 	seen := map[string]bool{}
 	for _, n := range s.ExtraEnv {

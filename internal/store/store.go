@@ -1072,7 +1072,7 @@ const approvalSQL = `
 	WHERE m.granularity = s.g AND m.bucket = s.bucket AND m.platform = s.platform AND m.host = s.host AND m.repo = s.repo;`
 
 // Approval outcomes the CLI reports (its JSON "approval").
-var approvalOutcomes = map[string]bool{"approved": true, "already_approved": true, "withdrawn": true, "not_approved": true, "unchanged": true, "failed": true}
+var approvalOutcomes = map[string]bool{"approved": true, "already_approved": true, "withdrawn": true, "not_approved": true, "unchanged": true, "failed": true, "superseded": true}
 
 // ApprovalOf is the approval outcome in a review result, or "".
 func ApprovalOf(result json.RawMessage) string {

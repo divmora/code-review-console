@@ -209,7 +209,7 @@ func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
 			ignored(w, "repository is not enabled in the admin panel")
 			return
 		}
-		if err := s.enqueueReview(tgt, ref, reviewOpts{Auto: true, Overrides: s.overrides(acc)}, true); err != nil {
+		if err := s.enqueueReview(tgt, ref, reviewOpts{Auto: true, Overrides: s.overrides(acc), Head: a.LastCommit.ID}, true); err != nil {
 			submitErr(w, err)
 			return
 		}

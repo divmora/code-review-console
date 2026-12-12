@@ -51,6 +51,9 @@ type bbPayload struct {
 			Branch struct {
 				Name string `json:"name"`
 			} `json:"branch"`
+			Commit struct {
+				Hash string `json:"hash"`
+			} `json:"commit"`
 		} `json:"source"`
 		Destination struct {
 			Branch struct {
@@ -182,7 +185,7 @@ func (s *Server) handleBitbucket(w http.ResponseWriter, r *http.Request) {
 			ignored(w, "repository is not enabled in the admin panel")
 			return
 		}
-		if err := s.enqueueReview(tgt, ref, reviewOpts{Auto: true, Overrides: s.overrides(acc)}, true); err != nil {
+		if err := s.enqueueReview(tgt, ref, reviewOpts{Auto: true, Overrides: s.overrides(acc), Head: pr.Source.Commit.Hash}, true); err != nil {
 			submitErr(w, err)
 			return
 		}
