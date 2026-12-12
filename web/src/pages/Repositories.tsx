@@ -395,6 +395,14 @@ export default function Repositories() {
                           <KeyRound className="inline size-3 align-[-1px]" /> {r.credential.name}
                         </Sub>
                       )}
+                      {r.host_error && (
+                        <Link className="mt-1 inline-block" to={"/reviews?" + new URLSearchParams({ host: r.host, repo: r.path })}
+                          title={r.host_error.summary + (r.host_error.fix ? " " + r.host_error.fix : "") + " Last " + ago(r.host_error.last) + "."}>
+                          <StateBadge kind="warn">
+                            {r.host_error.title} · {r.host_error.count === 1 ? "1 review" : r.host_error.count + " reviews"} this week
+                          </StateBadge>
+                        </Link>
+                      )}
                       {/* Below lg the settings column is hidden; its chips move here. */}
                       {settingsChips(e.settings).length > 0 && (
                         <div className="mt-1.5 lg:hidden">

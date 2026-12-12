@@ -264,6 +264,9 @@ type repoView struct {
 	// attachment or pattern (issue #155); those with every repository
 	// aren't listed.
 	Dashboards []repoDashboard `json:"dashboards,omitempty"`
+	// HostError is the code host error the repository's reviews hit most
+	// in the last week (issue #190); nil when none.
+	HostError *repoFailure `json:"host_error,omitempty"`
 }
 
 type repoDashboard struct {
@@ -293,9 +296,11 @@ func (a *Admin) view(ctx context.Context, repos []store.Repo) ([]repoView, error
 			}
 		}
 	}
+	fails := a.recentFailures(ctx)
 	out := make([]repoView, 0, len(repos))
 	for _, r := range repos {
 		v := repoView{Repo: r, Effective: store.Resolve(r, rules, eff.Base()), Credential: a.credentialOf(r)}
+		v.HostError = fails.repos[strings.ToLower(r.Platform+":"+r.Host+":"+r.Path)]
 		for _, x := range ds {
 			if x.scope.Covers(r.Platform, r.Host, r.Path) {
 				v.Dashboards = append(v.Dashboards, x.d)
@@ -860,6 +865,9 @@ type hostView struct {
 	// Credentials are used instead of the host's own token for the
 	// repositories their patterns cover (issue #136).
 	Credentials []credentialView `json:"credentials"`
+	// Failures are the last week's code host errors in reviews, by kind,
+	// with the repositories they hit (issue #190).
+	Failures []failureGroup `json:"failures"`
 }
 
 var hookEvents = map[string][]string{
@@ -878,7 +886,7 @@ func (a *Admin) viewHost(ctx context.Context, h hosts.Host, stats hostStats) hos
 	v := hostView{ID: h.ID, Platform: h.Platform, Host: h.Host, BaseURL: h.BaseURL, Name: h.Name, Enabled: h.Enabled,
 		Settings: h.Settings, Secrets: h.SecretStatus(), Webhooks: []webhookView{},
 		Events: hookEvents[h.Platform], Licensed: !h.Enabled || a.Hosts.Active(h)}
-	v.Credentials = []credentialView{}
+	v.Credentials, v.Failures = []credentialView{}, []failureGroup{}
 	for _, c := range a.Hosts.Credentials(h.ID) {
 		v.Credentials = append(v.Credentials, a.viewCredential(ctx, h, c))
 	}
@@ -1109,8 +1117,13 @@ func (a *Admin) apiListHosts(w http.ResponseWriter, r *http.Request, s *store.Se
 	}
 	out := []hostView{}
 	stats := a.hookStats(r.Context())
+	fails := a.recentFailures(r.Context())
 	for _, h := range a.Hosts.All() {
-		out = append(out, a.viewHost(r.Context(), h, stats))
+		v := a.viewHost(r.Context(), h, stats)
+		if f := fails.hosts[h.Platform+":"+strings.ToLower(h.Host)]; f != nil {
+			v.Failures = f
+		}
+		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"mode": a.Hosts.Mode(), "hosts": out, "key_env": secrets.EnvKey})
 }
@@ -1325,7 +1338,7 @@ func (a *Admin) apiListReviews(w http.ResponseWriter, r *http.Request, s *store.
 		a.serverError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"reviews": jobs, "can_review": a.Reviewer != nil})
+	writeJSON(w, http.StatusOK, map[string]any{"reviews": viewJobs(jobs), "can_review": a.Reviewer != nil})
 }
 
 func (a *Admin) apiGetReview(w http.ResponseWriter, r *http.Request, s *store.Session) {
@@ -1343,7 +1356,7 @@ func (a *Admin) apiGetReview(w http.ResponseWriter, r *http.Request, s *store.Se
 		a.serverError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, j)
+	writeJSON(w, http.StatusOK, jobView{Job: *j, Explanation: explainJob(*j)})
 }
 
 type reviewNowReq struct {

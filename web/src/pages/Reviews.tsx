@@ -4,6 +4,7 @@ import { get, post, qs } from "../api";
 import JobsChart, { fillBuckets, Metrics, series } from "../Chart";
 import { avg, ScoreChart, ScoreChips, ScoreKind, ScoreLegend, Scores, ScoreSums, scoreKinds } from "../scores";
 import { useQueryState } from "../urlstate";
+import { ExplainedError, type Explanation } from "../hosterr";
 import { ago, fmtDur, fmtNum, fmtDateTime, utcTitle } from "../format";
 import { Empty, errMsg, Locked, NativeSelect, Note, Panel, SidePanel, StateBadge, Sub, Toolbar, useFeature, useMe, useToast } from "../ui";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +25,9 @@ type Job = {
   // The project labels the review picked (absent: labels off), those it
   // set on the PR, and what picking them cost.
   labels?: string[]; labels_applied?: string[]; labels_tokens?: number;
+  // A code host error in error or note, explained (absent: none or not
+  // recognised).
+  explanation?: Explanation;
 };
 
 // LabelBadges are a review's labels; set ones are filled. onPick filters
@@ -83,9 +87,11 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
     r = null;
   }
   const v = r?.verification;
+  const ex = d.explanation;
   return (
     <div className="grid gap-5 text-sm">
-      {d.error && (
+      {ex && <ExplainedError e={ex} raw={d.error || d.note} />}
+      {d.error && !ex && (
         <div className="rounded-md border border-destructive/40 bg-danger-soft p-3">
           <div className="mb-1 font-medium text-destructive">Error</div>
           <pre className="font-mono text-xs whitespace-pre-wrap text-destructive">{d.error}</pre>
@@ -131,7 +137,7 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
           {r.approval && (
             <p className="text-muted-foreground">
               Approval: <span className="text-foreground">{({ approved: "approved", already_approved: "already approved", withdrawn: "withdrawn", not_approved: "not approved", unchanged: "left as it was", failed: "failed" } as Record<string, string>)[r.approval] || r.approval}</span>
-              {r.approval_reason ? " — " + r.approval_reason : ""}
+              {r.approval_reason && !(ex && r.approval === "failed") ? " — " + r.approval_reason : ""}
             </p>
           )}
           {v?.ran && (
@@ -150,7 +156,7 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
           )}
         </>
       ) : (
-        !d.error && <p className="text-muted-foreground">{d.note || "No review result stored for this job."}</p>
+        !d.error && !ex && <p className="text-muted-foreground">{d.note || "No review result stored for this job."}</p>
       )}
       <Separator />
       <p className="text-xs text-muted-foreground">
@@ -496,7 +502,13 @@ export default function Reviews() {
                     <TableCell className="max-w-64 whitespace-normal">
                       <StateBadge kind={j.state === "done" ? "on" : j.state === "failed" ? "off" : "idle"}>{j.state}</StateBadge>
                       <ApprovalMark a={j.approval} />
-                      {(j.error || j.note) && <Sub className="line-clamp-2">{j.error ? j.error.slice(0, 120) : j.note}</Sub>}
+                      {j.explanation ? (
+                        <Sub className="line-clamp-2" title={j.explanation.summary + (j.explanation.fix ? " " + j.explanation.fix : "") + " (details for the raw response)"}>
+                          {j.explanation.title}: {j.explanation.summary}
+                        </Sub>
+                      ) : (
+                        (j.error || j.note) && <Sub className="line-clamp-2">{j.error ? j.error.slice(0, 120) : j.note}</Sub>
+                      )}
                     </TableCell>
                     <TableCell>
                       <ScoreChips s={j.scores} />
