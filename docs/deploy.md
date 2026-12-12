@@ -35,7 +35,10 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
-- **v0.10.0, which the console image bundles, adds:**
+- **v0.11.0, which the console image bundles,** reports each finding's verifier verdict and a link
+  to its discussion on the merge request. A review's details show both when you open a finding;
+  reviews by older releases link to the merge request instead.
+- **v0.10.0 adds:**
   - a security score check before approving: Settings → Approve merge requests → **Lowest security score
     to approve** (`review.approve.min_security_score`, 50 by default, 0 turns it off). The console
     writes it for v0.10.0 or later only. Approvals on a review with a security score below 50 now wait,
@@ -206,7 +209,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.10.0 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.11.0 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }
