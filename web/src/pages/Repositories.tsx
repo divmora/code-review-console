@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Ellipsis, FolderPlus, KeyRound, LayoutDashboard, Plus, Search, Settings2 } from "lucide-react";
+import { Ellipsis, FolderPlus, KeyRound, LayoutDashboard, Plus, Search, Settings2, Trash2 } from "lucide-react";
 import type { Dashboard } from "./Dashboards";
 import { APIError, del, get, post, put } from "../api";
 import { ago } from "../format";
@@ -30,7 +30,7 @@ import { Input } from "@/components/ui/input";
 import { stickyEnd, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 type Mode = Repo["mode"];
@@ -98,6 +98,43 @@ function RemoveEffects({ r }: { r: Repo }) {
         ) : (
           <span>It won't be reviewed when it reappears ({after.source.startsWith("rule ") ? "a rule for " + after.source.slice(5) + " turns reviews off" : "allowlist default"}).</span>
         ))}
+    </span>
+  );
+}
+
+// staleDays is how long without a webhook makes a repository stale: an
+// archived, moved or deleted project keeps its row until it is removed
+// (issue #184).
+export const staleDays = 30;
+
+// isStale says whether a repository sent no webhook for staleDays; one
+// added by hand that never sent one counts from when it was added.
+export function isStale(r: Repo, now = Date.now()): boolean {
+  const t = r.last_seen || r.first_seen;
+  return !!t && now - new Date(t).getTime() >= staleDays * 86400e3;
+}
+
+// BulkRemoveEffects sums up what removing several repositories does, like
+// RemoveEffects does for one.
+function BulkRemoveEffects({ rs }: { rs: Repo[] }) {
+  const boards = rs.filter((r) => (r.dashboards || []).some((d) => d.attached)).length;
+  const own = rs.filter((r) => r.mode !== "inherit" || settingsChips(r.settings).length > 0).length;
+  const still = rs.filter((r) => r.if_removed?.enabled);
+  // n names k of them, with the verb that agrees ("1 of them leaves").
+  const n = (k: number, one: string, many: string) => (k === rs.length ? "All of them " + many : k === 1 ? "1 of them " + one : k + " of them " + many);
+  return (
+    <span className="flex flex-col gap-2">
+      <span>Each reappears, set to Inherit, if it sends another webhook. Removing them does not bring these back:</span>
+      <span className="flex flex-col gap-1 pl-3">
+        <span>• Dashboards: {boards ? n(boards, "leaves the dashboards it was added to.", "leave the dashboards they were added to.") : "none lose a repository."}</span>
+        <span>• Their own settings: {own ? n(own, "has a reviews mode or settings of its own, which are deleted.", "have a reviews mode or settings of their own, which are deleted.") : "none to lose."}</span>
+      </span>
+      {still.length > 0 && (
+        <span className="font-medium text-foreground">
+          {n(still.length, "will still be reviewed if it reappears", "will still be reviewed if they reappear")}, by a rule or the default.
+          {still.some((r) => r.mode === "disabled") ? " Removing a disabled one turns its reviews back on." : ""} To stop reviews, disable them instead.
+        </span>
+      )}
     </span>
   );
 }
@@ -227,13 +264,13 @@ export default function Repositories() {
     });
   // bulk sets the reviews mode of the selected repositories, keeping each
   // one's own settings; each change is audited like a single one.
-  const bulk = async (mode: Mode) => {
+  const bulk = async (mode: Mode, confirmed = false) => {
     const rs = (repos || []).filter((r) => selected.has(r.id) && r.mode !== mode);
     if (!rs.length) {
       toast("Nothing to change: they are all set to " + mode);
       return;
     }
-    if (rs.length > 1 && !(await confirm({ title: `Set ${rs.length} repositories to ${mode === "inherit" ? "Inherit" : mode === "enabled" ? "Enabled" : "Disabled"}?`, description: mode === "inherit" ? "They follow the rules and the default again." : "This overrides every rule for them. A rule for their group is often simpler: it covers new repositories too.", action: "Change " + rs.length }))) return;
+    if (rs.length > 1 && !confirmed && !(await confirm({ title: `Set ${rs.length} repositories to ${mode === "inherit" ? "Inherit" : mode === "enabled" ? "Enabled" : "Disabled"}?`, description: mode === "inherit" ? "They follow the rules and the default again." : "This overrides every rule for them. A rule for their group is often simpler: it covers new repositories too.", action: "Change " + rs.length }))) return;
     setBulkBusy(true);
     const results = await Promise.allSettled(rs.map((r) => put<Repo>("/admin/api/repos/" + r.id, { mode, settings: r.settings || {} })));
     const ok = results.flatMap((x) => (x.status === "fulfilled" ? [x.value] : []));
@@ -292,11 +329,34 @@ export default function Repositories() {
       .catch((e) => toast(errMsg(e), true));
   };
 
+  // bulkRemove removes the selected repositories after one confirm that
+  // sums up what they lose, offering Disable when some would still be
+  // reviewed when they reappear (issue #184).
+  const bulkRemove = async () => {
+    const rs = (repos || []).filter((r) => selected.has(r.id));
+    if (!rs.length) return;
+    if (rs.length === 1) return remove(rs[0]);
+    const still = rs.some((r) => r.if_removed?.enabled && r.mode !== "disabled");
+    const choice = await confirm({ title: `Remove ${rs.length} repositories?`, description: <BulkRemoveEffects rs={rs} />, action: "Remove " + rs.length, danger: true, alt: still ? "Disable instead" : undefined });
+    if (choice === "alt") return bulk("disabled", true);
+    if (!choice) return;
+    setBulkBusy(true);
+    const results = await Promise.allSettled(rs.map((r) => del("/admin/api/repos/" + r.id).then(() => r.id)));
+    const gone = new Set(results.flatMap((x) => (x.status === "fulfilled" ? [x.value] : [])));
+    const failed = results.filter((x) => x.status === "rejected") as PromiseRejectedResult[];
+    setRepos((cur) => (cur || []).filter((x) => !gone.has(x.id)));
+    setSelected((cur) => new Set([...cur].filter((id) => !gone.has(id))));
+    setBulkBusy(false);
+    if (failed.length) toast(`Removed ${gone.size} of ${rs.length}: ${errMsg(failed[0].reason)}`, true);
+    else toast(`Removed ${gone.size} repositories`);
+  };
+
   const keyOf = (r: Repo) => r.host + "|" + groupOf(r.path);
   const list = (repos || []).filter((r) => {
     if (show === "on" && !r.effective.enabled) return false;
     if (show === "off" && r.effective.enabled) return false;
     if (show === "set" && r.mode === "inherit") return false;
+    if (show === "stale" && !isStale(r)) return false;
     if (group && keyOf(r) !== group) return false;
     return !q || (r.host + "/" + r.path).toLowerCase().includes(q.toLowerCase());
   });
@@ -333,6 +393,7 @@ export default function Repositories() {
           <option value="on">Reviewed</option>
           <option value="off">Not reviewed</option>
           <option value="set">Set on the repository</option>
+          <option value="stale">No webhook for {staleDays}+ days</option>
         </NativeSelect>
         {groups.length > 1 && (
           <NativeSelect className="w-auto max-w-64" aria-label="Group" value={group} onChange={(e) => setGroup(e.target.value)}>
@@ -393,6 +454,9 @@ export default function Repositories() {
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+          <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" disabled={bulkBusy} onClick={bulkRemove}>
+            <Trash2 /> Remove
+          </Button>
           <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
             Clear
           </Button>
@@ -500,7 +564,7 @@ export default function Repositories() {
                       <Button variant="ghost" size="sm" onClick={() => setEditing(r.id)}>
                         <Settings2 /> Settings
                       </Button>
-                      {g && (
+                      {(g || canChange) && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="icon" className="size-8" aria-label={"More for " + r.path}>
@@ -508,12 +572,18 @@ export default function Repositories() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem onSelect={() => setGroup(keyOf(r))}>Show only {g}</DropdownMenuItem>
-                            {canChange && rulesOK && (
+                            {g && <DropdownMenuItem onSelect={() => setGroup(keyOf(r))}>Show only {g}</DropdownMenuItem>}
+                            {g && canChange && rulesOK && (
                               <DropdownMenuItem asChild>
                                 <Link to={ruleLink(r, g)}>
                                   <FolderPlus /> Create a rule for {g}
                                 </Link>
+                              </DropdownMenuItem>
+                            )}
+                            {g && canChange && <DropdownMenuSeparator />}
+                            {canChange && (
+                              <DropdownMenuItem variant="destructive" onSelect={() => remove(r)}>
+                                <Trash2 /> Remove
                               </DropdownMenuItem>
                             )}
                           </DropdownMenuContent>
