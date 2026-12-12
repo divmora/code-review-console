@@ -98,7 +98,12 @@ export type Repo = {
   credential?: { id: number; name: string; pattern: string };
   // The dashboards that pick the repository out (issue #155); those with
   // every repository aren't listed.
-  dashboards?: { id: number; slug: string; title: string }[];
+  // attached: the repository is on the dashboard itself, not by a pattern,
+  // so Remove takes it off for good (issue #180).
+  dashboards?: { id: number; slug: string; title: string; attached?: boolean }[];
+  // Whether it would still be reviewed after Remove brings it back as
+  // Inherit (issue #180).
+  if_removed?: { enabled: boolean; source: string };
   // The code host error its reviews hit most in the last week (issue #190).
   host_error?: { kind: string; title: string; summary: string; fix?: string; count: number; last: string; raw: string };
 };

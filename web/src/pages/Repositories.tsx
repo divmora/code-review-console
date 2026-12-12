@@ -69,6 +69,36 @@ function ReviewState({ e }: { e: Access }) {
   );
 }
 
+// RemoveEffects lists what removing a repository does: the dashboards it
+// leaves, the settings it loses and whether it is still reviewed when its
+// next webhook brings it back as Inherit.
+function RemoveEffects({ r }: { r: Repo }) {
+  const lost = (r.dashboards || []).filter((d) => d.attached);
+  const kept = (r.dashboards || []).filter((d) => !d.attached);
+  const own = settingsChips(r.settings);
+  if (r.mode !== "inherit") own.unshift("reviews " + r.mode);
+  const after = r.if_removed;
+  const names = (ds: { title: string; slug: string }[]) => ds.map((d) => d.title || d.slug).join(", ");
+  return (
+    <span className="flex flex-col gap-2">
+      <span>It reappears, set to Inherit, if it sends another webhook. Removing it does not bring these back:</span>
+      <span className="flex flex-col gap-1 pl-3">
+        <span>• Dashboards: {lost.length ? "it leaves " + names(lost) + "." : "none lose it."}{kept.length ? " " + names(kept) + " keep it by pattern." : ""}</span>
+        <span>• Its own settings: {own.length ? own.join(", ") + " are deleted." : "none to lose."}</span>
+      </span>
+      {after &&
+        (after.enabled ? (
+          <span className="font-medium text-foreground">
+            It will still be reviewed: {after.source.startsWith("rule ") ? "a rule for " + after.source.slice(5) + " enables it." : "repositories are reviewed by default."}{" "}
+            {r.mode === "disabled" ? "Removing it turns reviews back on; keep it to keep them off." : "To stop reviews, disable it instead."}
+          </span>
+        ) : (
+          <span>It won't be reviewed when it reappears ({after.source.startsWith("rule ") ? "a rule for " + after.source.slice(5) + " turns reviews off" : "allowlist default"}).</span>
+        ))}
+    </span>
+  );
+}
+
 function whyText(e: Access): string {
   if (e.source === "repository") return "set on this repository";
   if (e.source === "allowlist") return "no rule matches · allowlist default";
@@ -215,8 +245,18 @@ export default function Repositories() {
         toast("Added " + r.path);
       })
       .catch((e) => toast(errMsg(e), true));
+  // remove says what Remove loses and whether the repository is still
+  // reviewed afterwards, offering Disable when it would be (issue #180).
   const remove = async (r: Repo) => {
-    if (!(await confirm({ title: "Remove " + r.path + "?", description: "It reappears, set to Inherit, if it sends another webhook.", action: "Remove", danger: true }))) return;
+    const still = r.if_removed?.enabled;
+    const choice = await confirm({ title: "Remove " + r.path + "?", description: <RemoveEffects r={r} />, action: "Remove", danger: true, alt: still && r.mode !== "disabled" ? "Disable instead" : undefined });
+    if (choice === "alt") {
+      save(r, "disabled", r.settings || {})
+        .then(() => setEditing(null))
+        .catch((e) => toast(errMsg(e), true));
+      return;
+    }
+    if (!choice) return;
     del("/admin/api/repos/" + r.id)
       .then(() => {
         setRepos((rs) => (rs || []).filter((x) => x.id !== r.id));

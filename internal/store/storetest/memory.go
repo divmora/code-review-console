@@ -142,10 +142,19 @@ func (m *Memory) DeleteRepo(_ context.Context, id int64, actor string) error {
 		return store.ErrNotFound
 	}
 	delete(m.repos, id)
+	detail := map[string]any{"mode": r.Mode, "settings": r.Settings}
+	var lost []map[string]string
 	for _, d := range m.dashboards {
+		if slices.ContainsFunc(d.Repos, func(x store.DashboardRepo) bool { return x.ID == id }) {
+			lost = append(lost, map[string]string{"slug": d.Slug, "title": d.Title})
+		}
 		d.Repos = slices.DeleteFunc(d.Repos, func(x store.DashboardRepo) bool { return x.ID == id })
 	}
-	m.addAudit(actor, "repo.delete", r.Platform+":"+r.Host+"/"+r.Path, map[string]any{})
+	if len(lost) > 0 {
+		sort.Slice(lost, func(i, j int) bool { return lost[i]["title"]+lost[i]["slug"] < lost[j]["title"]+lost[j]["slug"] })
+		detail["dashboards"] = lost
+	}
+	m.addAudit(actor, "repo.delete", r.Platform+":"+r.Host+"/"+r.Path, detail)
 	return nil
 }
 

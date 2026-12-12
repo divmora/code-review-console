@@ -72,19 +72,22 @@ export const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e
 
 // ---- confirm dialog ----
 
-type ConfirmOpts = { title: string; description?: ReactNode; action?: string; danger?: boolean };
-const ConfirmCtx = createContext<(o: ConfirmOpts) => Promise<boolean>>(async () => false);
-// useConfirm returns confirm(opts) → Promise<boolean>, shown as a dialog.
+// alt adds a second, safer action (such as "Disable instead"); choosing it
+// resolves to "alt".
+type ConfirmOpts = { title: string; description?: ReactNode; action?: string; danger?: boolean; alt?: string };
+type ConfirmResult = boolean | "alt";
+const ConfirmCtx = createContext<(o: ConfirmOpts) => Promise<ConfirmResult>>(async () => false);
+// useConfirm returns confirm(opts) → Promise<boolean | "alt">, shown as a dialog.
 export const useConfirm = () => useContext(ConfirmCtx);
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [opts, setOpts] = useState<ConfirmOpts | null>(null);
-  const resolver = useRef<(ok: boolean) => void>();
+  const resolver = useRef<(ok: ConfirmResult) => void>();
   const confirm = useCallback((o: ConfirmOpts) => {
     setOpts(o);
-    return new Promise<boolean>((res) => (resolver.current = res));
+    return new Promise<ConfirmResult>((res) => (resolver.current = res));
   }, []);
-  const close = (ok: boolean) => {
+  const close = (ok: ConfirmResult) => {
     resolver.current?.(ok);
     setOpts(null);
   };
@@ -99,6 +102,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel onClick={() => close(false)}>Cancel</AlertDialogCancel>
+            {opts?.alt && <AlertDialogAction onClick={() => close("alt")}>{opts.alt}</AlertDialogAction>}
             <AlertDialogAction className={cn(opts?.danger && "bg-destructive text-white hover:bg-destructive/90")} onClick={() => close(true)}>
               {opts?.action ?? "Continue"}
             </AlertDialogAction>
