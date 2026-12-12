@@ -46,8 +46,10 @@ Changing this contract means changing the bot's CLI too; keep them in step.
 - **Job isolation**: the local executor starts from a clean env (never the console's DB URL,
   OIDC secret or GitHub App key); Docker passes secret values via the client env, not argv;
   Kubernetes Secrets are deleted after the run (owner reference as backstop).
-- **One review per PR at a time**; pending jobs for a PR merge (full review wins); never cancel a
-  running review mid-post.
+- **One review per PR at a time**; pending jobs for a PR merge (full review wins). A running review
+  is stopped only when a push names a newer head than the automatic review it runs for (issue #188:
+  `Job.Supersedes`, recorded as skipped); reviews asked for by command or from the admin panel, and
+  `Queue.Cancel`, never stop a running one.
 - **Allowlist fails closed**: unknown repos are recorded as `inherit`; with no matching rule they
   are not reviewed, and store errors (repos or rules) mean "not reviewed". Precedence lives in
   `store.Resolve` only: repository mode, then the most specific rule, then the default.

@@ -16,6 +16,7 @@ import (
 	"github.com/divmora/code-review-bot/pkg/vcs"
 	"github.com/divmora/code-review-console/internal/config"
 	"github.com/divmora/code-review-console/internal/executor"
+	"github.com/divmora/code-review-console/internal/hosterr"
 	"github.com/divmora/code-review-console/internal/hosts"
 	"github.com/divmora/code-review-console/internal/store"
 	"github.com/divmora/code-review-console/internal/tuning"
@@ -287,6 +288,21 @@ type reviewOpts struct {
 	Full      bool
 	Overrides *config.Overrides
 	By        string // admin who requested it from the UI
+	// Head is the commit the push named ("" when unknown or not a push).
+	// A push of another head stops a running automatic review of this
+	// one (issue #188).
+	Head string
+	// debounce is the plain wait after a push, which a merged command or
+	// UI request is held to (not the minimum interval).
+	debounce time.Duration
+}
+
+// shortSHA is a commit's first 7 characters.
+func shortSHA(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
 }
 
 func (s *Server) newTask(ctx context.Context, tgt target, ref vcs.Ref, kind string, ov *config.Overrides) (executor.Task, error) {
@@ -341,7 +357,16 @@ func (s *Server) newTask(ctx context.Context, tgt target, ref vcs.Ref, kind stri
 func (s *Server) enqueueReview(tgt target, ref vcs.Ref, opts reviewOpts, debounce bool) error {
 	var delay time.Duration
 	if debounce {
-		delay = s.tuning.Get(context.Background()).DebounceDuration()
+		t := s.tuning.Get(context.Background())
+		delay = t.DebounceDuration()
+		opts.debounce = delay
+		// At most one automatic review per interval (issue #188): a push
+		// soon after a review waits; later pushes merge into the wait.
+		if iv := t.MinIntervalDuration(); iv > 0 && opts.Auto {
+			if last := s.queue.LastDone(reviewKey(ref)); !last.IsZero() {
+				delay = max(delay, time.Until(last.Add(iv)))
+			}
+		}
 	}
 	return s.enqueueReviewWith(tgt, ref, opts, delay, "")
 }
@@ -351,7 +376,7 @@ func (s *Server) enqueueReview(tgt target, ref vcs.Ref, opts reviewOpts, debounc
 func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, delay time.Duration, id string) error {
 	cur := opts
 	job := &Job{
-		Key:   "review:" + ref.String(),
+		Key:   reviewKey(ref),
 		Label: "review " + ref.String(),
 		State: &cur,
 	}
@@ -367,7 +392,7 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 			trigger = "ui"
 		}
 		job.Meta = meta(ref, kind, trigger)
-		job.Meta.RequestedBy = cur.By
+		job.Meta.RequestedBy, job.Meta.Head = cur.By, cur.Head
 	}
 	job.Delay = delay
 	job.Merge = func(older *Job) {
@@ -377,8 +402,23 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 			if cur.By == "" {
 				cur.By = o.By
 			}
+			cur.Head = firstNonEmpty(cur.Head, o.Head)
+		}
+		if !cur.Auto && job.Delay > cur.debounce {
+			// A request merged in: it doesn't wait for the minimum interval.
+			job.Delay = cur.debounce
 		}
 		reMeta()
+	}
+	// A push of a newer commit stops the running automatic review of an
+	// older one: its comments and approval would be for a stale head.
+	// Reviews asked for with a command or from the admin panel finish.
+	job.Supersedes = func(running *Job) *Superseded {
+		o, ok := running.State.(*reviewOpts)
+		if !ok || !cur.Auto || cur.Head == "" || !o.Auto || o.By != "" || o.Head == "" || o.Head == cur.Head {
+			return nil
+		}
+		return &Superseded{By: cur.Head, Reason: "superseded by a newer push (" + shortSHA(cur.Head) + ")"}
 	}
 	reMeta()
 	job.Run = func(ctx context.Context, rep *Report) error {
@@ -406,6 +446,11 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 			t.Approval = &executor.Approval{Block: e.ApproveBlock, MinScore: e.ApproveMinScore, MinSecurityScore: e.ApproveMinSecurity, Withdraw: e.ApproveWithdraw}
 		}
 		res, err := s.exec.Run(ctx, t)
+		if sup := SupersededBy(ctx); sup != nil {
+			rep.Skipped, rep.Note = true, sup.Reason
+			s.logger.Info("review stopped: a newer commit was pushed", "pr", ref.String(), "head", sup.By)
+			return nil
+		}
 		if err != nil {
 			var re *executor.RunError
 			if errors.As(err, &re) && re.Logs != "" {
@@ -440,6 +485,13 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 			rep.Note = "too many files for an automatic review"
 		case res.Partial:
 			rep.Note = "partial review"
+		case res.Approval == "failed" && approvalSuperseded(tgt.host.Platform, ref.Repo, res.ApprovalReason):
+			// The code host refused to approve the reviewed head because a
+			// newer commit landed: not a failure (issue #188).
+			rep.Approval, rep.Note = "superseded", "approval superseded by a newer push"
+			if pr, err := tgt.client.GetPR(ctx, ref); err == nil && pr.HeadSHA != "" {
+				rep.Note += " (" + shortSHA(pr.HeadSHA) + ")"
+			}
 		case res.Approval == "failed":
 			rep.Note = "could not approve: " + truncate(res.ApprovalReason, 200)
 		}
@@ -449,7 +501,7 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 	}
 	saved := func() queuedPayload {
 		p := payloadFor("review", tgt, ref)
-		p.Full, p.Auto, p.By, p.Overrides, p.Trigger = cur.Full, cur.Auto, cur.By, cur.Overrides, job.Meta.Trigger
+		p.Full, p.Auto, p.By, p.Overrides, p.Trigger, p.Head = cur.Full, cur.Auto, cur.By, cur.Overrides, job.Meta.Trigger, cur.Head
 		return p
 	}
 	if err := s.submit(job, saved(), id); err != nil {
@@ -457,6 +509,17 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 	}
 	s.updateSaved(job, saved()) // a merge with a waiting review may have changed the options
 	return nil
+}
+
+// reviewKey is the queue key of a pull request's reviews.
+func reviewKey(ref vcs.Ref) string { return "review:" + ref.String() }
+
+// approvalSuperseded tells whether an approval failed only because the
+// reviewed head is no longer the pull request's head (HTTP 409 on
+// approve: GitLab's "SHA does not match HEAD of source branch").
+func approvalSuperseded(platform, repo, reason string) bool {
+	e := hosterr.Explain(platform, repo, reason)
+	return e != nil && e.Kind == hosterr.Superseded
 }
 
 func (s *Server) enqueueAnswer(tgt target, ref vcs.Ref, question string, ov *config.Overrides) error {

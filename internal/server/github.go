@@ -54,6 +54,7 @@ type ghPayload struct {
 		State  string `json:"state"` // open, closed
 		Head   struct {
 			Ref string `json:"ref"`
+			SHA string `json:"sha"`
 		} `json:"head"`
 		Base struct {
 			Ref string `json:"ref"`
@@ -205,7 +206,7 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 			ignored(w, "repository is not enabled in the admin panel")
 			return
 		}
-		if err := s.enqueueReview(tgt, ref, reviewOpts{Auto: true, Overrides: ov}, true); err != nil {
+		if err := s.enqueueReview(tgt, ref, reviewOpts{Auto: true, Overrides: ov, Head: p.PullRequest.Head.SHA}, true); err != nil {
 			submitErr(w, err)
 			return
 		}

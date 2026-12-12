@@ -41,6 +41,7 @@ type queuedPayload struct {
 	// 0 in jobs saved before this field: they're matched by Host.
 	HostID    int64             `json:"host_id,omitempty"`
 	Full      bool              `json:"full,omitempty"`
+	Head      string            `json:"head,omitempty"`
 	Auto      bool              `json:"auto,omitempty"`
 	By        string            `json:"by,omitempty"`
 	Overrides *config.Overrides `json:"overrides,omitempty"`
@@ -222,7 +223,7 @@ func (s *Server) requeue(q store.QueuedJob, p queuedPayload) error {
 	ref := p.ref()
 	switch p.Kind {
 	case "review":
-		return s.enqueueReviewWith(tgt, ref, reviewOpts{Full: p.Full, Auto: p.Auto, By: p.By, Overrides: p.Overrides}, delay, q.ID)
+		return s.enqueueReviewWith(tgt, ref, reviewOpts{Full: p.Full, Auto: p.Auto, By: p.By, Overrides: p.Overrides, Head: p.Head}, delay, q.ID)
 	case "answer":
 		return s.enqueueAnswerWith(tgt, ref, p.Question, p.Overrides, q.ID)
 	case "help":

@@ -63,6 +63,12 @@ function ApprovalMark({ a }: { a?: string }) {
         approval withdrawn
       </StateBadge>
     );
+  if (a === "superseded")
+    return (
+      <StateBadge kind="idle" className="ml-1" title="A newer commit was pushed before the bot could approve; the review of that commit takes over">
+        approval superseded
+      </StateBadge>
+    );
   if (a === "failed")
     return (
       <StateBadge kind="off" className="ml-1" title="The code host refused the approval">
@@ -217,9 +223,9 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
               ))}
             </div>
           </div>
-          {r.approval && (
+          {(d.approval || r.approval) && (
             <p className="text-muted-foreground">
-              Approval: <span className="text-foreground">{({ approved: "approved", already_approved: "already approved", withdrawn: "withdrawn", not_approved: "not approved", unchanged: "left as it was", failed: "failed" } as Record<string, string>)[r.approval] || r.approval}</span>
+              Approval: <span className="text-foreground">{({ approved: "approved", already_approved: "already approved", withdrawn: "withdrawn", not_approved: "not approved", unchanged: "left as it was", failed: "failed", superseded: "superseded by a newer push (nothing to fix)" } as Record<string, string>)[d.approval || r.approval] || d.approval || r.approval}</span>
               {r.approval_reason && !(ex && r.approval === "failed") ? " — " + r.approval_reason : ""}
             </p>
           )}
@@ -485,6 +491,7 @@ export default function Reviews() {
           <option value="withdrawn">Approval withdrawn</option>
           <option value="not_approved">Not approved</option>
           <option value="failed">Approval failed</option>
+          <option value="superseded">Approval superseded</option>
         </NativeSelect>
         <Input className="w-40" aria-label="Label" placeholder="Label, e.g. type::bug" value={labelQ} onChange={(e) => setLabelQ(e.target.value)} />
         <NativeSelect className="w-auto" aria-label="Finding severity" value={f.severity} onChange={set("severity")}>

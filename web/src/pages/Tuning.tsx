@@ -15,7 +15,7 @@ type Engine = {
 };
 
 type View = {
-  workers: number; queue_size: number; job_timeout: string; debounce: string; history: number;
+  workers: number; queue_size: number; job_timeout: string; debounce: string; min_review_interval?: string; history: number;
   bot_name?: string; allow_repo_model: boolean; extra_env: string[]; engine: Engine;
   dashboard_token_set: boolean; dashboard_token_expires?: string; dashboard_token_expired: boolean;
   dashboard_access: "admins" | "token" | "public"; env_set: Record<string, boolean>;
@@ -141,6 +141,12 @@ export default function Tuning() {
           </Field>
           <Field label="Wait after a push" hint={<Sub>Pushes within this time become one review. 0s reviews at once.</Sub>}>
             <Input value={v.debounce} placeholder="30s" onChange={(e) => set("debounce")(e.target.value)} />
+          </Field>
+          <Field
+            label="Minimum time between reviews"
+            hint={<Sub>Of one merge request, for automatic reviews: a push sooner waits, and later pushes join it. Empty or 0s is off. @bot review and Re-run don't wait. A push of a newer commit always stops a running automatic review.</Sub>}
+          >
+            <Input value={v.min_review_interval ?? ""} placeholder="0s (off)" onChange={(e) => set("min_review_interval")(e.target.value)} />
           </Field>
           <NumField label="Jobs on the dashboard" min={10} max={5000} value={v.history} onChange={set("history")} />
         </FormGrid>
