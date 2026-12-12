@@ -279,6 +279,7 @@ func TestLoginAndManageRepos(t *testing.T) {
 	if code, body := e.do(t, "PUT", "/admin/api/repos/1", csrf, bad); code != 400 || !bytes.Contains(body, []byte("not a model profile")) {
 		t.Errorf("unknown model should be rejected: %d %s", code, body)
 	}
+	e.addHost(t, "gitlab", "https://gitlab.example.com", true)
 	if code, _ := e.do(t, "POST", "/admin/api/repos", csrf, map[string]any{"platform": "gitlab", "host": "gitlab.example.com", "path": "g/sub/p", "mode": "enabled"}); code != 201 {
 		t.Errorf("create: %d", code)
 	}
@@ -1328,6 +1329,7 @@ func TestRolesAndApprovals(t *testing.T) {
 	}
 
 	// An operator changes repositories directly; settings wait for approval.
+	e.addHost(t, "gitlab", "https://g.example", true)
 	csrf = as("op@example.com")
 	if code, body := e.do(t, "POST", "/admin/api/repos", csrf, map[string]any{"platform": "gitlab", "host": "g.example", "path": "a/b", "mode": "enabled"}); code != 201 {
 		t.Errorf("operators change repositories: %d %s", code, body)
@@ -1374,7 +1376,7 @@ func TestRolesAndApprovals(t *testing.T) {
 	if code != 200 || !bytes.Contains(body, []byte(`"status":"rejected"`)) {
 		t.Errorf("reject: %d %s", code, body)
 	}
-	if hostsList := e.adm.Hosts.All(); len(hostsList) != 0 {
+	if hostsList := e.adm.Hosts.All(); len(hostsList) != 1 { // g.example, added above
 		t.Errorf("a rejected host isn't added: %v", hostsList)
 	}
 	puts, _ := e.st.SearchAudit(context.Background(), store.AuditFilter{Action: "setting.put"})
@@ -1621,6 +1623,7 @@ func TestApprovalSettingsAPI(t *testing.T) {
 			t.Errorf("%v must be rejected: %d", bad, code)
 		}
 	}
+	e.addHost(t, "gitlab", "", true)
 	code, body = e.do(t, "POST", "/admin/api/rules", csrf, map[string]any{"platform": "gitlab", "host": "gitlab.com", "pattern": "acme", "approve": false})
 	if code != 201 || !bytes.Contains(body, []byte(`"approve":false`)) {
 		t.Errorf("a rule can switch approval off: %d %s", code, body)

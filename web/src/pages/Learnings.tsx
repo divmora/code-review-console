@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ExternalLink, Plus, Search } from "lucide-react";
 import { del, get, post, put } from "../api";
 import { ago } from "../format";
+import { HostSelect, pickTarget, useCodeHosts } from "../hostpick";
 import { Empty, errMsg, Field, FormGrid, Locked, NativeSelect, Note, Panel, SidePanel, Sub, Toolbar, useConfirm, useFeature, useToast } from "../ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -55,7 +56,12 @@ export default function Learnings() {
   const [status, setStatus] = useState("");
   const [editing, setEditing] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState({ platform: "gitlab", host: "", scope: "", path: "", text: "" });
+  const [form, setForm] = useState({ platform: "", host: "", scope: "", path: "", text: "" });
+  const codeHosts = useCodeHosts();
+  useEffect(() => {
+    const t = codeHosts && pickTarget(codeHosts);
+    if (t) setForm((f) => ({ ...f, ...t }));
+  }, [codeHosts]);
 
   useEffect(() => {
     get<{ learnings: Learning[] }>("/admin/api/learnings").then((d) => setList(d.learnings || [])).catch((e) => toast(errMsg(e), true));
@@ -219,15 +225,8 @@ export default function Learnings() {
             <DialogDescription>A rule future reviews should follow.</DialogDescription>
           </DialogHeader>
           <FormGrid className="lg:grid-cols-2">
-            <Field label="Platform">
-              <NativeSelect value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })}>
-                <option value="gitlab">GitLab</option>
-                <option value="github">GitHub</option>
-                <option value="bitbucket">Bitbucket</option>
-              </NativeSelect>
-            </Field>
-            <Field label="Host">
-              <Input placeholder="gitlab.example.com" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} />
+            <Field label="Code host" className="sm:col-span-2">
+              <HostSelect hosts={codeHosts} value={form.platform ? form : null} onChange={(t) => setForm({ ...form, ...t })} />
             </Field>
             <Field label="Applies to">
               <Input placeholder="empty = whole host · group · group/repo" value={form.scope} onChange={(e) => setForm({ ...form, scope: e.target.value })} />
@@ -243,7 +242,9 @@ export default function Learnings() {
             <Button variant="outline" onClick={() => setAdding(false)}>
               Cancel
             </Button>
-            <Button onClick={add}>Add learning</Button>
+            <Button onClick={add} disabled={!form.platform}>
+              Add learning
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
