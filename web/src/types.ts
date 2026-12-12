@@ -89,6 +89,7 @@ export type Repo = {
   path: string;
   mode: "inherit" | "enabled" | "disabled";
   settings: Overrides;
+  first_seen?: string;
   last_seen?: string;
   updated_at: string;
   updated_by: string;
