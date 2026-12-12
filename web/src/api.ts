@@ -12,9 +12,12 @@ export function setCSRF(token: string) {
 
 export class APIError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  // data is the response body, for errors that carry more than a message.
+  data: any;
+  constructor(message: string, status: number, data?: any) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -34,7 +37,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
     throw new APIError("signed out", 401);
   }
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new APIError((data && data.error) || "HTTP " + r.status, r.status);
+  if (!r.ok) throw new APIError((data && data.error) || "HTTP " + r.status, r.status, data);
   // An operator's change that waits for an admin: say so (not as an
   // error), and stop the page from treating it as applied.
   if (r.status === 202 && data && data.pending) {

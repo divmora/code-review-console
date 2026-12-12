@@ -101,6 +101,11 @@ func TestReposAndAudit(t *testing.T) {
 	if err != nil || gl.Mode != ModeEnabled {
 		t.Fatalf("create = %+v %v", gl, err)
 	}
+	// Adding a listed repository again leaves it as it is (issue #181).
+	again, err = p.CreateRepo(ctx, "gitlab", "gitlab.example.com", "Group/Sub/Proj", ModeDisabled, "eve@example.com")
+	if !errors.Is(err, ErrDuplicate) || again == nil || again.ID != gl.ID || again.Mode != ModeEnabled || again.UpdatedBy != "bob@example.com" {
+		t.Errorf("re-create = %+v %v", again, err)
+	}
 	list, _ := p.ListRepos(ctx)
 	if len(list) != 2 {
 		t.Errorf("list = %d", len(list))
