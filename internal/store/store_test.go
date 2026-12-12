@@ -494,7 +494,8 @@ func TestInsights(t *testing.T) {
 	for _, d := range in.Daily {
 		reviews, comments, majors = reviews+d.Reviews, comments+d.Comments, majors+d.Findings["major"]
 	}
-	if reviews != 3 || comments != 6 || majors != 3 {
+	// team/api 1 reports the same finding twice: it counts once (issue #187).
+	if reviews != 3 || comments != 6 || majors != 2 {
 		t.Errorf("daily: %d reviews, %d comments, %d majors: %+v", reviews, comments, majors, in.Daily)
 	}
 	if len(in.Latest) != 2 || in.Latest[0].Repo != "team/api" || in.Latest[0].Scores.Quality != 92 {
@@ -1288,7 +1289,9 @@ func TestImpact(t *testing.T) {
 	bug := `{"severity":"major","category":"bug"}`
 	q := `{"severity":"minor","category":"bug","kind":"question"}`
 	add("review", "done", "Team/App", 1, day, 40*time.Second, result(sec, bug, q), &Scores{Quality: 70, Security: 40, Maintainability: 80})
-	add("full review", "done", "Team/App", 1, day.Add(2*time.Hour), time.Second, result(bug), nil) // same MR again
+	style := `{"severity":"minor","category":"style","fingerprint":"fp-style","title":"Name"}`
+	// The same MR again: bug is reported again and counts once (issue #187).
+	add("full review", "done", "Team/App", 1, day.Add(2*time.Hour), time.Second, result(bug, style), nil)
 	add("review", "done", "team/lib", 2, day.AddDate(0, 0, 1), 20*time.Second, result(`{"severity":"weird","category":"Style!"}`), nil)
 	add("review", "skipped", "team/lib", 3, day, 0, nil, nil)                                  // not a review run
 	add("answer", "done", "team/lib", 2, day, 0, nil, nil)                                     // not a review run
@@ -1302,10 +1305,10 @@ func TestImpact(t *testing.T) {
 	if im.ReviewRuns != 3 || im.PRsReviewed != 2 || im.ActiveRepos != 2 {
 		t.Errorf("runs %d, merge requests %d, repos %d", im.ReviewRuns, im.PRsReviewed, im.ActiveRepos)
 	}
-	if im.Findings != 4 || im.BySeverity["critical"] != 1 || im.BySeverity["major"] != 2 || im.BySeverity["other"] != 1 || im.SecurityFindings != 1 {
+	if im.Findings != 4 || im.BySeverity["critical"] != 1 || im.BySeverity["major"] != 1 || im.BySeverity["minor"] != 1 || im.BySeverity["other"] != 1 || im.SecurityFindings != 1 {
 		t.Errorf("findings (questions left out, odd values as other): %d %+v security %d", im.Findings, im.BySeverity, im.SecurityFindings)
 	}
-	if len(im.ByCategory) != 3 || im.ByCategory[0] != (FindingCount{Category: "bug", Count: 2}) {
+	if len(im.ByCategory) != 4 || im.ByCategory[0] != (FindingCount{Category: "bug", Count: 1}) {
 		t.Errorf("by category: %+v", im.ByCategory)
 	}
 	if im.FirstReviews != 2 || im.MedianFirstReviewMS != 30000 {
@@ -1314,7 +1317,7 @@ func TestImpact(t *testing.T) {
 	if im.Scored != 1 || im.SecuritySum != 40 {
 		t.Errorf("scores: %d %d", im.Scored, im.SecuritySum)
 	}
-	if len(im.Trend) != 2 || im.Trend[0].Reviews != 2 || im.Trend[0].Findings["major"] != 2 || im.Trend[1].Findings["other"] != 1 {
+	if len(im.Trend) != 2 || im.Trend[0].Reviews != 2 || im.Trend[0].Findings["major"] != 1 || im.Trend[0].Findings["minor"] != 1 || im.Trend[1].Findings["other"] != 1 {
 		t.Errorf("daily trend: %+v", im.Trend)
 	}
 	if len(im.TopByReviews) != 2 || im.TopByReviews[0].Repo != "team/app" || im.TopByReviews[0].Count != 2 ||
@@ -1341,6 +1344,90 @@ func TestImpact(t *testing.T) {
 	im, err = p.Impact(ctx, ImpactFilter{From: time.Date(2032, 6, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2032, 7, 1, 0, 0, 0, 0, time.UTC), Granularity: Daily})
 	if err != nil || im.PRsReviewed != 1 || im.Findings != 1 || im.BySeverity["minor"] != 1 || im.FirstReviews != 1 || im.MedianFirstReviewMS != 10000 {
 		t.Errorf("backfilled: %v %+v", err, im)
+	}
+}
+
+// TestUniqueFindings: a finding reported again by a later review run of the
+// same merge request counts once, by fingerprint or (without one) by file,
+// category and title; another merge request counts it again (issue #187).
+func TestUniqueFindings(t *testing.T) {
+	p := openTest(t)
+	ctx := context.Background()
+	at := time.Date(2042, 5, 6, 12, 0, 0, 0, time.UTC) // a period no other test uses
+	add := func(repo string, n int, at time.Time, findings string) {
+		t.Helper()
+		if _, err := p.InsertJob(ctx, Job{Kind: "review", Platform: "gitlab", Host: "uniq.example", Repo: repo, Number: n, State: "done",
+			Enqueued: at, Started: at, Finished: at, Result: json.RawMessage(`{"findings":[` + findings + `]}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fp := `{"severity":"major","category":"security","fingerprint":"aaa","title":"SQL injection"}`
+	fpReworded := `{"severity":"critical","category":"security","fingerprint":"aaa","title":"SQL injection here"}`
+	noFP := `{"severity":"minor","category":"Style","path":"a.go","title":"Rename x"}`
+	noFPAgain := `{"severity":"minor","category":"style","path":"A.go","title":" rename X"}`
+	add("team/app", 1, at, fp+","+noFP)
+	add("team/app", 1, at.Add(time.Hour), fpReworded+","+noFPAgain)                                // both again
+	add("team/app", 1, at.AddDate(0, 0, 1), fp+","+fp)                                             // again, twice in one run
+	add("team/app", 2, at.AddDate(0, 0, 1), fp)                                                    // another merge request
+	add("Team/App", 1, at.AddDate(0, 0, 2), `{"severity":"minor","category":"bug","title":"New"}`) // new on the first MR
+	im, err := p.Impact(ctx, ImpactFilter{From: time.Date(2042, 5, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2042, 6, 1, 0, 0, 0, 0, time.UTC), Granularity: Daily, Top: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if im.ReviewRuns != 5 || im.Findings != 4 || im.SecurityFindings != 2 || im.BySeverity["major"] != 2 || im.BySeverity["critical"] != 0 || im.BySeverity["minor"] != 2 {
+		t.Errorf("runs %d, findings %d, security %d, by severity %+v", im.ReviewRuns, im.Findings, im.SecurityFindings, im.BySeverity)
+	}
+	if len(im.Trend) != 3 || im.Trend[0].Findings["major"] != 1 || im.Trend[1].Findings["major"] != 1 || im.Trend[2].Findings["minor"] != 1 {
+		t.Errorf("trend: %+v", im.Trend)
+	}
+	if len(im.TopByFindings) != 1 || im.TopByFindings[0].Count != 4 {
+		t.Errorf("top by findings: %+v", im.TopByFindings)
+	}
+
+	// Migration 27 on stored jobs: pr_findings is filled and finding_metrics
+	// loses the repeats. In a transaction that is rolled back, so the
+	// schema stays as it is.
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	old := time.Date(2043, 2, 3, 12, 0, 0, 0, time.UTC)
+	for i, res := range []string{fp + "," + noFP, fpReworded + "," + noFPAgain, fp} {
+		if _, err := tx.Exec(ctx, `INSERT INTO jobs (kind, platform, host, repo, number, url, trigger, state, enqueued, finished, result)
+			VALUES ('review', 'gitlab', 'uniq.example', 'Old/Repo', $1, '', 'push', 'done', $2, $2, $3)`,
+			1+i/2, old.Add(time.Duration(i)*time.Hour), []byte(`{"findings":[`+res+`]}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `DROP TABLE pr_findings`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, impactBackfill+uniqueFindingsSQL); err != nil {
+		t.Fatal(err)
+	}
+	var total, major, critical, prf int
+	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(findings), 0), coalesce(sum(findings) FILTER (WHERE severity = 'major'), 0),
+		coalesce(sum(findings) FILTER (WHERE severity = 'critical'), 0)
+		FROM finding_metrics WHERE granularity = 'day' AND host = 'uniq.example' AND repo = 'old/repo'`).Scan(&total, &major, &critical); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM pr_findings WHERE host = 'uniq.example' AND repo = 'old/repo'`).Scan(&prf); err != nil {
+		t.Fatal(err)
+	}
+	if total != 3 || major != 2 || critical != 0 || prf != 3 {
+		t.Errorf("migrated: %d findings (%d major, %d critical), %d in pr_findings; want 3 (2, 0), 3", total, major, critical, prf)
+	}
+	// Runs recorded after it don't count them again.
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM pr_findings WHERE host = 'uniq.example' AND repo = 'old/repo' AND number = 1 AND finding = 'aaa'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("pr_findings for MR 1: %v %d", err, n)
+	}
+	// The key SQL computes for a finding without a fingerprint is the one
+	// recordImpact computes.
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM pr_findings WHERE host = 'uniq.example' AND repo = 'old/repo' AND number = 1 AND finding = $1`,
+		findingKey("", "a.go", "Style", "Rename x")).Scan(&n); err != nil || n != 1 {
+		t.Errorf("key without a fingerprint: %v %d", err, n)
 	}
 }
 

@@ -1330,12 +1330,20 @@ func (m *Memory) Impact(_ context.Context, f store.ImpactFilter) (*store.Impact,
 	labelPRs := map[string]map[string]bool{}
 	byRepoReviews, byRepoFindings := map[store.RepoCount]int{}, map[store.RepoCount]int{}
 	first := map[string]store.Job{}
+	// Findings count once per merge request, from the first run that
+	// reported them (issue #187).
+	seen := map[string]map[string]bool{}
 	for _, j := range m.jobs { // oldest first
 		pr := j.Platform + "|" + strings.ToLower(j.Host) + "|" + strings.ToLower(j.Repo) + "|" + strconv.Itoa(j.Number)
+		var fresh []store.FindingCount
 		if store.IsReview(j) {
 			if _, ok := first[pr]; !ok {
 				first[pr] = j
 			}
+			if seen[pr] == nil {
+				seen[pr] = map[string]bool{}
+			}
+			fresh = store.NewFindings(j.Result, seen[pr])
 		}
 		b := bucket(j.Finished)
 		if b.Before(f.From) || !b.Before(f.To) {
@@ -1375,7 +1383,7 @@ func (m *Memory) Impact(_ context.Context, f store.ImpactFilter) (*store.Impact,
 		pt.Reviews++
 		prs[pr], repos[rc.Platform+"|"+rc.Host+"|"+rc.Repo] = true, true
 		byRepoReviews[rc]++
-		for _, fc := range store.CountFindings(j.Result) {
+		for _, fc := range fresh {
 			out.Findings += fc.Count
 			out.BySeverity[fc.Severity] += fc.Count
 			if fc.Category == "security" {
@@ -1461,11 +1469,20 @@ func (m *Memory) Insights(_ context.Context, f store.InsightsFilter) (*store.Ins
 	points := map[time.Time]*store.ImpactPoint{}
 	latest := map[string]store.ScoredPR{}
 	prs := map[string]store.ScoredPR{}
+	seen := map[string]map[string]bool{}
 	for _, j := range m.jobs { // oldest first
 		if !in(j) {
 			continue
 		}
 		p, h, r := store.RepoKey(j.Platform, j.Host, j.Repo)
+		var fresh []store.FindingCount
+		if store.IsReview(j) {
+			pr := p + "|" + h + "|" + r + "|" + strconv.Itoa(j.Number)
+			if seen[pr] == nil {
+				seen[pr] = map[string]bool{}
+			}
+			fresh = store.NewFindings(j.Result, seen[pr])
+		}
 		var s store.ScoredPR
 		if j.Scores != nil {
 			s = store.ScoredPR{Platform: p, Host: h, Repo: r, Number: j.Number, URL: j.URL, At: j.Finished, Scores: *j.Scores}
@@ -1493,7 +1510,7 @@ func (m *Memory) Insights(_ context.Context, f store.InsightsFilter) (*store.Ins
 		pt.Comments += j.Comments
 		if store.IsReview(j) {
 			pt.Reviews++
-			for _, fc := range store.CountFindings(j.Result) {
+			for _, fc := range fresh {
 				pt.Findings[fc.Severity] += fc.Count
 			}
 		}
