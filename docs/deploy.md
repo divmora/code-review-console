@@ -35,7 +35,10 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
-- **v0.12.0, which the console image bundles,** reports each review's profile (chill, balanced or
+- **v0.12.1, which the console image bundles,** checks findings that say something is missing
+  against the rest of the merge request: when another changed file adds it, the finding is posted as
+  a question instead, and a review's details say how many were. No settings change.
+- **v0.12.0** reports each review's profile (chill, balanced or
   assertive), so Impact can show acceptance by profile, and tags Bitbucket comments with the commit
   they were posted on, so finding outcomes there can tell whether the lines changed. Finding outcomes
   themselves are read by the console from the code host and work with any release.
@@ -213,7 +216,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.12.0 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.12.1 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }
