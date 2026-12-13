@@ -520,7 +520,20 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 		if sc := res.Scores; sc != nil {
 			rep.Scores = &store.Scores{Quality: sc.Quality, Security: sc.Security, Maintainability: sc.Maintainability}
 		}
+		if res.Stale && res.Posted == 0 && res.Rejected == 0 {
+			// The bot saw a newer commit before posting and posted
+			// nothing (code-review-bot 0.13.0): kept for its details and
+			// tokens, but skipped, so Impact leaves its findings out.
+			rep.Skipped, rep.Scores, rep.Approval = true, nil, ""
+			rep.Note = "superseded by a newer push (" + shortSHA(res.CurrentHead) + "): not posted"
+			s.logger.Info("review not posted: a newer commit was pushed", "pr", ref.String(), "head", res.CurrentHead)
+			return nil
+		}
 		switch {
+		case res.Stale:
+			// Posted, but the head moved before approving: the newer
+			// head's review decides the approval.
+			rep.Approval, rep.Note = "superseded", "approval superseded by a newer push ("+shortSHA(res.CurrentHead)+")"
 		case res.Unreadable != "":
 			rep.Note = res.Unreadable
 			s.logger.Warn("review result unreadable", "pr", ref.String(), "reason", res.Unreadable, "logs", tail(res.Logs, 2000))

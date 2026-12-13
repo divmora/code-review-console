@@ -75,6 +75,12 @@ type Result struct {
 	// without --approve), and ApprovalReason why.
 	Approval       string
 	ApprovalReason string
+	// Stale says a newer commit (CurrentHead) was pushed while the review
+	// ran (code-review-bot 0.13.0+): the CLI then posted nothing, or, when
+	// the push landed after its comments went out, left the approval alone
+	// (Approval "stale").
+	Stale       bool
+	CurrentHead string
 	// Diagram: the review drew (or kept) a flow diagram; DiagramTokens is
 	// what drawing it cost (in and out); DiagramNote why none was drawn.
 	Diagram       bool
@@ -272,6 +278,8 @@ func ParseOutput(kind string, stdout []byte) (*Result, error) {
 		Scores     *Scores         `json:"scores"`
 		Approval   string          `json:"approval"`
 		ApprovalR  string          `json:"approval_reason"`
+		Stale      bool            `json:"stale"`
+		CurHead    string          `json:"current_head_sha"`
 		Usage      struct {
 			InputTokens  int `json:"InputTokens"`
 			OutputTokens int `json:"OutputTokens"`
@@ -306,6 +314,7 @@ func ParseOutput(kind string, stdout []byte) (*Result, error) {
 	res.TokensIn, res.TokensOut = v.Usage.InputTokens, v.Usage.OutputTokens
 	res.Partial, res.TooLarge = len(v.Errors) > 0, v.TooLarge
 	res.Approval, res.ApprovalReason = v.Approval, v.ApprovalR
+	res.Stale, res.CurrentHead = v.Stale, v.CurHead
 	d := bytes.TrimSpace(v.Diagram)
 	res.Diagram = len(d) > 0 && string(d) != "null"
 	res.DiagramTokens, res.DiagramNote = v.DiagramUsage.InputTokens+v.DiagramUsage.OutputTokens, v.DiagramNote

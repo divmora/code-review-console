@@ -48,6 +48,12 @@ function LabelBadges({ labels, applied, onPick }: { labels?: string[]; applied?:
   );
 }
 
+// superseded tells a run stopped or not posted because a newer commit was
+// pushed (issue #188, code-review-bot 0.13.0) from other skipped runs.
+function superseded(j: Job) {
+  return j.state === "skipped" && (j.note || "").startsWith("superseded by a newer push");
+}
+
 // ApprovalMark shows what a review did with the bot's approval of the
 // merge request on the code host (not operator change requests).
 function ApprovalMark({ a }: { a?: string }) {
@@ -199,6 +205,14 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
       )}
       {r ? (
         <>
+          {r.stale && (
+            <div className="rounded-md border p-3 text-muted-foreground">
+              <div className="mb-1 font-medium text-foreground">Superseded by a newer push</div>
+              {d.state === "skipped"
+                ? <>A newer commit{r.current_head_sha ? " (" + String(r.current_head_sha).slice(0, 7) + ")" : ""} was pushed while this review ran, so nothing was posted: the review of that commit takes over. The findings below were never posted, and Impact doesn't count them.</>
+                : <>A newer commit{r.current_head_sha ? " (" + String(r.current_head_sha).slice(0, 7) + ")" : ""} was pushed after these comments were posted, so the bot left its approval for the review of that commit.</>}
+            </div>
+          )}
           {r.summary && (
             <div>
               <h3 className="mb-1 font-semibold">Summary</h3>
@@ -225,7 +239,7 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
           </div>
           {(d.approval || r.approval) && (
             <p className="text-muted-foreground">
-              Approval: <span className="text-foreground">{({ approved: "approved", already_approved: "already approved", withdrawn: "withdrawn", not_approved: "not approved", unchanged: "left as it was", failed: "failed", superseded: "superseded by a newer push (nothing to fix)" } as Record<string, string>)[d.approval || r.approval] || d.approval || r.approval}</span>
+              Approval: <span className="text-foreground">{({ approved: "approved", already_approved: "already approved", withdrawn: "withdrawn", not_approved: "not approved", unchanged: "left as it was", failed: "failed", superseded: "superseded by a newer push (nothing to fix)", stale: "superseded by a newer push (nothing to fix)" } as Record<string, string>)[d.approval || r.approval] || d.approval || r.approval}</span>
               {r.approval_reason && !(ex && r.approval === "failed") ? " — " + r.approval_reason : ""}
             </p>
           )}
@@ -592,7 +606,9 @@ export default function Reviews() {
                       <Sub>{j.trigger + (j.requested_by ? " · " + j.requested_by : "")}</Sub>
                     </TableCell>
                     <TableCell className="max-w-64 whitespace-normal">
-                      <StateBadge kind={j.state === "done" ? "on" : j.state === "failed" ? "off" : "idle"}>{j.state}</StateBadge>
+                      <StateBadge kind={j.state === "done" ? "on" : j.state === "failed" ? "off" : "idle"} title={superseded(j) ? "A newer commit was pushed during this review, so it posted nothing; the review of that commit takes over" : undefined}>
+                        {superseded(j) ? "superseded" : j.state}
+                      </StateBadge>
                       <ApprovalMark a={j.approval} />
                       {j.explanation ? (
                         <Sub className="line-clamp-2" title={j.explanation.summary + (j.explanation.fix ? " " + j.explanation.fix : "") + " (details for the raw response)"}>
