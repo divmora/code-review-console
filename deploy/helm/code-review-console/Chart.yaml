@@ -1,0 +1,25 @@
+apiVersion: v2
+name: code-review-console
+description: >-
+  Divmora Code Review Console: webhooks, review queue and admin panel for
+  code-review-bot. Runs each review as a Kubernetes Job.
+type: application
+# Chart and app versions move together and are bumped by release-please.
+version: 0.16.0 # x-release-please-version
+appVersion: "0.16.0" # x-release-please-version
+kubeVersion: ">=1.27.0-0"
+home: https://github.com/divmora/code-review-console
+sources:
+  - https://github.com/divmora/code-review-console
+icon: https://raw.githubusercontent.com/divmora/code-review-console/main/docs/brand/logo-512.png
+keywords:
+  - code-review
+  - github
+  - gitlab
+  - bitbucket
+  - llm
+maintainers:
+  - name: Divmora
+    url: https://github.com/divmora
+annotations:
+  artifacthub.io/license: Elastic-2.0

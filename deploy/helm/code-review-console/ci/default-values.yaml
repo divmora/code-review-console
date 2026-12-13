@@ -1,0 +1,6 @@
+# The minimum: an external database, the secret key and the public URL.
+console:
+  baseUrl: https://review.example.com
+secret:
+  databaseUrl: postgres://console:secret@db.example.com:5432/console?sslmode=require
+  secretKey: ci-only-secret-key-0123456789abcdef0123

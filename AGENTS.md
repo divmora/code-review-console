@@ -23,6 +23,10 @@ internal/admin/       OIDC sign-in (code flow + PKCE + nonce), DB sessions, CSRF
                       build without it serves a "UI not built" page)
 web/                  admin app source: React + TypeScript + Vite. `make web` builds it into
                       internal/admin/ui; the Dockerfile, GoReleaser (before hook) and CI build it
+deploy/helm/          Helm chart (version = console version, bumped by release-please; published to
+                      oci://ghcr.io/divmora/charts on release tags). Its env mirrors config.EnvVars:
+                      a new startup variable gets a value there too. A bot bump also changes
+                      values.yaml reviewJobs.image. `make helm-lint` (scripts/helm-check.sh)
 internal/store/       PostgreSQL: repos, overrides, jobs + results, sessions, audit, model
                       profiles, settings; migrations under an advisory lock. storetest/ = fake
 ```

@@ -20,3 +20,11 @@ jobs:
       # pnpm, the release web/package.json pins (Node 26 has no Corepack).
       # No npm cache: the shared workflow caches only npm.
       pre-build-command: npm install -g --allow-scripts=pnpm "$(node -p "require('./web/package.json').packageManager")" && make web
+
+  # Lints the chart, renders every ci/*-values.yaml and checks it with
+  # kubeconform; scripts/helm-check.sh checks values that must fail.
+  helm:
+    uses: divmora/.github/.github/workflows/helm-ci.yml@main
+    with:
+      chart-directory: 'deploy/helm/code-review-console'
+      extra-command: 'scripts/helm-check.sh --fail-cases-only'

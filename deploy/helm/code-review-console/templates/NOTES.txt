@@ -1,0 +1,31 @@
+Code Review Console {{ .Chart.AppVersion }} is installed as "{{ include "crc.fullname" . }}" in {{ .Release.Namespace }}.
+
+1. Open {{ .Values.console.baseUrl }}
+{{- if not .Values.ingress.enabled }}
+   No Ingress was created (ingress.enabled=false). To try it locally:
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "crc.fullname" . }} 8080:{{ .Values.service.port }}
+{{- end }}
+{{- if .Values.oidc.issuer }}
+   Sign in with {{ .Values.oidc.issuer }}. Register {{ trimSuffix "/" .Values.console.baseUrl }}/admin/callback
+   as a redirect URI with your identity provider.
+{{- else }}
+   No OIDC issuer is set (oidc.issuer), so the admin panel is off. See docs/admin.md.
+{{- end }}
+
+2. Follow Setup in the admin panel: add a code host, a model profile and the
+   license. Webhook URLs for your code hosts are shown there.
+
+{{- if include "crc.kubernetes" . }}
+
+3. Reviews run as Jobs in namespace {{ include "crc.jobsNamespace" . }} with image {{ .Values.reviewJobs.image }}.
+   The kubernetes executor needs a license with the `executors` feature:
+   until one is added under License, the panel says reviews are paused.
+{{- end }}
+{{- if .Values.postgresql.enabled }}
+
+WARNING: postgresql.enabled runs a single PostgreSQL pod with no backups.
+Use your own database (secret.databaseUrl) for production.
+{{- end }}
+
+Check the configuration at any time with:
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
