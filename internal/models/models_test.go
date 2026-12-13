@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/divmora/code-review-console/internal/config"
+	"github.com/divmora/code-review-console/internal/settings"
 	"github.com/divmora/code-review-console/internal/store"
 	"github.com/divmora/code-review-console/internal/store/storetest"
 	"github.com/divmora/code-review-console/internal/tuning"
@@ -253,6 +254,57 @@ func TestDeleteUsedAsConfigFileVerifyModel(t *testing.T) {
 	_ = s.SetChoice(ctx, Choice{Default: "claude"}, "a@x")
 	if err := s.Delete(ctx, "checker", "a@x"); !errors.Is(err, ErrInUse) {
 		t.Fatalf("the config file's verify model can't be deleted: %v", err)
+	}
+}
+
+func TestDeleteUsedByReviewDefaults(t *testing.T) {
+	ctx := context.Background()
+	s, st := svc(t)
+	_ = s.Put(ctx, "claude", config.ModelProfile{"provider": "anthropic", "model": "c"}, "a@x")
+	_ = s.Put(ctx, "spare", config.ModelProfile{"provider": "anthropic", "model": "c"}, "a@x")
+	_ = s.SetChoice(ctx, Choice{Default: "claude"}, "a@x")
+	m := "spare"
+	if err := st.PutSetting(ctx, settings.Key, settings.Stored{ReviewDefaults: config.Overrides{Model: &m}}, "a@x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, "spare", "a@x"); !errors.Is(err, ErrInUse) || !strings.Contains(err.Error(), "default review settings") {
+		t.Fatalf("the default review settings' model can't be deleted: %v", err)
+	}
+	_ = st.PutSetting(ctx, settings.Key, settings.Stored{}, "a@x")
+	if err := s.Delete(ctx, "spare", "a@x"); err != nil {
+		t.Errorf("no longer in the default review settings: %v", err)
+	}
+}
+
+func TestDeleteUsedByEngineDefaults(t *testing.T) {
+	ctx := context.Background()
+	s, st := svc(t)
+	_ = s.Put(ctx, "claude", config.ModelProfile{"provider": "anthropic", "model": "c"}, "a@x")
+	_ = s.Put(ctx, "spare", config.ModelProfile{"provider": "anthropic", "model": "c"}, "a@x")
+	_ = s.SetChoice(ctx, Choice{Default: "claude"}, "a@x")
+	set := tuning.Settings{Engine: tuning.Engine{Defaults: map[string]any{"model": "spare"}}}
+	if err := st.PutSetting(ctx, tuning.Key, set, "a@x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, "spare", "a@x"); !errors.Is(err, ErrInUse) || !strings.Contains(err.Error(), "repository defaults") {
+		t.Fatalf("the saved review.defaults model can't be deleted: %v", err)
+	}
+	set.Engine.Defaults = map[string]any{"language": "en"}
+	_ = st.PutSetting(ctx, tuning.Key, set, "a@x")
+	if err := s.Delete(ctx, "spare", "a@x"); err != nil {
+		t.Errorf("no longer in review.defaults: %v", err)
+	}
+}
+
+func TestDeleteUsedByConfigFileEngineDefaults(t *testing.T) {
+	ctx := context.Background()
+	s, _ := svc(t)
+	s.cfg.Review = map[string]any{"defaults": map[string]any{"model": "spare"}} // no saved settings: the file's apply
+	_ = s.Put(ctx, "claude", config.ModelProfile{"provider": "anthropic", "model": "c"}, "a@x")
+	_ = s.Put(ctx, "spare", config.ModelProfile{"provider": "anthropic", "model": "c"}, "a@x")
+	_ = s.SetChoice(ctx, Choice{Default: "claude"}, "a@x")
+	if err := s.Delete(ctx, "spare", "a@x"); !errors.Is(err, ErrInUse) || !strings.Contains(err.Error(), "repository defaults") {
+		t.Fatalf("the config file's review.defaults model can't be deleted: %v", err)
 	}
 }
 
