@@ -2,7 +2,9 @@ import { fmtNum } from "./format";
 
 // What code-review-bot 0.10.0 and later add to a review's result: what each
 // score rests on, the findings by severity, the cross-file context used,
-// answers cut off at max_tokens, and every model call. Older results have
+// answers cut off at max_tokens, and every model call. 0.12.1 adds
+// cross_checked: "X is missing" findings that another changed file answers,
+// posted as questions. Older results have
 // none of it, and the sections are left out.
 
 type ScoreBasis = {
@@ -58,7 +60,8 @@ export function RunInfo({ r }: { r: any }) {
   const truncated: string[] = r?.truncated ?? [];
   const calls: LLMCall[] = r?.llm_calls ?? [];
   const cf: CrossFile | undefined = r?.cross_file;
-  if (!truncated.length && !calls.length && !cf) return null;
+  const crossChecked: number = r?.cross_checked ?? 0;
+  if (!truncated.length && !calls.length && !cf && !crossChecked) return null;
   return (
     <div className="grid gap-2 text-xs text-muted-foreground">
       {cf && (
@@ -66,6 +69,12 @@ export function RunInfo({ r }: { r: any }) {
           Cross-file context{cf.source ? " (" + cf.source + ")" : ""}:{" "}
           {cf.symbols ? `${cf.symbols} symbols · ${cf.call_sites} call sites · ${cf.definitions} definitions` : "none"}
           {cf.note ? " — " + cf.note : ""}
+        </p>
+      )}
+      {crossChecked > 0 && (
+        <p>
+          {crossChecked === 1 ? "1 finding" : `${crossChecked} findings`} said something was missing that another changed
+          file adds, so {crossChecked === 1 ? "it was" : "they were"} posted as {crossChecked === 1 ? "a question" : "questions"}.
         </p>
       )}
       {truncated.length > 0 && (
