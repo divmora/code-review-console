@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/divmora/code-review-console/internal/config"
+	"github.com/divmora/code-review-console/internal/settings"
 	"github.com/divmora/code-review-console/internal/store"
 	"github.com/divmora/code-review-console/internal/tuning"
 )
@@ -438,8 +439,9 @@ func (s *Service) Put(ctx context.Context, name string, m config.ModelProfile, a
 }
 
 // Delete removes a console profile. It refuses while the console's default
-// or fallback names it, or while a repository, a rule or the review
-// engine's verify model is set to use it.
+// or fallback names it, or while a repository, a rule, the default review
+// settings or the review engine (verify model or repository defaults) is
+// set to use it.
 func (s *Service) Delete(ctx context.Context, name string, actor string) error {
 	if s.st == nil {
 		return store.ErrNotFound
@@ -460,7 +462,8 @@ func (s *Service) Delete(ctx context.Context, name string, actor string) error {
 }
 
 // users lists what, besides the default and fallbacks, is set to use the
-// profile name: repositories, rules and the verify model.
+// profile name: repositories, rules, the default review settings, and the
+// review engine's verify model and repository defaults.
 func (s *Service) users(ctx context.Context, name string) ([]string, error) {
 	uses := func(o config.Overrides) bool { return o.Model != nil && *o.Model == name }
 	var out []string
@@ -506,6 +509,16 @@ func (s *Service) users(ctx context.Context, name string) ([]string, error) {
 	}
 	if t.Engine.VerifyModel == name {
 		out = append(out, "the review engine's verify model (Settings)")
+	}
+	if m, ok := t.Engine.Defaults["model"].(string); ok && strings.TrimSpace(m) == name {
+		out = append(out, "the review engine's repository defaults (Settings)")
+	}
+	var c settings.Stored
+	if _, err := s.st.GetSetting(ctx, settings.Key, &c); err != nil {
+		return nil, fmt.Errorf("load settings: %w", err)
+	}
+	if uses(c.ReviewDefaults) {
+		out = append(out, "the default review settings (Settings)")
 	}
 	return out, nil
 }
