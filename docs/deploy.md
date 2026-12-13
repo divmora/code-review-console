@@ -36,7 +36,12 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
-- **v0.12.1, which the console image bundles,** checks findings that say something is missing
+- **v0.13.0, which the console image bundles,** re-reads the merge request's head just before
+  posting. When a newer commit landed during the review it posts nothing and sets the reviewed
+  commit's status to canceled; Reviews shows the run as superseded (skipped), its details keep the
+  findings, and Impact doesn't count them. When the push lands after the comments went out, the
+  approval is left for the newer commit's review (approval superseded). No settings change.
+- **v0.12.1** checks findings that say something is missing
   against the rest of the merge request: when another changed file adds it, the finding is posted as
   a question instead, and a review's details say how many were. No settings change.
 - **v0.12.0** reports each review's profile (chill, balanced or
@@ -295,7 +300,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.12.1 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.13.0 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }

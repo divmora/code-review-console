@@ -225,3 +225,37 @@ func TestTuningMinIntervalValidation(t *testing.T) {
 		t.Error("empty is off")
 	}
 }
+
+// TestStaleReviewIsSuperseded: code-review-bot 0.13.0 posts nothing when a
+// newer commit landed during the review. The run is kept, with its result
+// and tokens, as skipped (so Impact leaves its findings out); a run whose
+// comments went out before the push stays done, its approval superseded.
+func TestStaleReviewIsSuperseded(t *testing.T) {
+	raw := []byte(`{"posted":0,"findings":[{"path":"a.go","severity":"major","title":"x"}],"approval":"stale","stale":true,"current_head_sha":"eeeeeeeeee"}`)
+	exec := &blockingExec{release: make(chan struct{}), res: &executor.Result{Raw: raw, Stale: true, CurrentHead: "eeeeeeeeee",
+		Approval: "stale", TokensIn: 100, TokensOut: 10, Files: 1, Model: "m", Scores: &executor.Scores{Quality: 50, Security: 50, Maintainability: 50}}}
+	close(exec.release)
+	s := supersedeServer(t, exec)
+	tgt := s.gitlabTarget(mustHost(t, s, "127.0.0.1:1"), "")
+	ref := vcs.Ref{Platform: "gitlab", Host: "127.0.0.1:1", Repo: "g/app", Number: 5}
+	if err := s.enqueueReview(tgt, ref, reviewOpts{}, false); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(s.queue.Snapshot().Recent) == 1 })
+	r := lastRecent(s)
+	if r.State != Skipped || r.Note != "superseded by a newer push (eeeeeee): not posted" || r.Approval != "" || r.Scores != nil ||
+		r.TokensIn != 100 || string(r.Result) != string(raw) {
+		t.Errorf("stale review: %+v", r)
+	}
+
+	exec.res = &executor.Result{Raw: []byte(`{"posted":2,"approval":"stale","stale":true,"current_head_sha":"ffffffffff"}`),
+		Posted: 2, Stale: true, CurrentHead: "ffffffffff", Approval: "stale"}
+	ref.Number = 6
+	if err := s.enqueueReview(tgt, ref, reviewOpts{}, false); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(s.queue.Snapshot().Recent) == 2 })
+	if r := lastRecent(s); r.State != Done || r.Approval != "superseded" || r.Note != "approval superseded by a newer push (fffffff)" || r.Comments != 2 {
+		t.Errorf("stale approval: %+v", r)
+	}
+}

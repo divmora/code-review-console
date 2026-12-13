@@ -54,6 +54,19 @@ func TestParseOutput(t *testing.T) {
 	}
 }
 
+// TestParseOutputStale: code-review-bot 0.13.0 reports a review of a head
+// that moved before posting as stale, with the newer head.
+func TestParseOutputStale(t *testing.T) {
+	res, err := ParseOutput("review", []byte(`{"reviewed":["a"],"posted":0,"approval":"stale","stale":true,"current_head_sha":"bbbb","findings":[{"title":"x"}]}`))
+	if err != nil || !res.Stale || res.CurrentHead != "bbbb" || res.Approval != "stale" || res.Raw == nil {
+		t.Errorf("stale = %+v %v", res, err)
+	}
+	res, _ = ParseOutput("review", []byte(`{"reviewed":["a"],"posted":1}`))
+	if res.Stale || res.CurrentHead != "" {
+		t.Errorf("not stale = %+v", res)
+	}
+}
+
 func TestSplitMarkerAndJobName(t *testing.T) {
 	logs := "time=1 level=INFO msg=reviewing\n\n@@M@@\n{\"ok\":true}\n"
 	out, errs := splitMarker(logs, "@@M@@")
