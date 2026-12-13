@@ -21,6 +21,10 @@ type Docker struct {
 	Pass    []string
 }
 
+// dockerCheckout runs checkout.sh, then the CLI with the container's
+// arguments in the checkout.
+var dockerCheckout = checkoutScript + "\ncd \"$CODEREVIEW_CHECKOUT_DIR\" || exit 1\nexec codereview \"$@\"\n"
+
 func (d *Docker) Name() string { return "docker" }
 
 var safeName = regexp.MustCompile(`[^a-zA-Z0-9_.-]`)
@@ -60,6 +64,12 @@ func (d *Docker) Run(ctx context.Context, t Task) (*Result, error) {
 			childEnv = append(childEnv, n+"="+v)
 		}
 	}
+	checkout := wantCheckout(t)
+	if checkout {
+		for k, v := range checkoutEnv(t.Checkout, checkoutDir, CheckoutMaxKB) {
+			env[k] = v
+		}
+	}
 	keys := make([]string, 0, len(env))
 	for k := range env {
 		keys = append(keys, k)
@@ -69,7 +79,14 @@ func (d *Docker) Run(ctx context.Context, t Task) (*Result, error) {
 		run = append(run, "-e", k)
 		childEnv = append(childEnv, k+"="+env[k])
 	}
-	run = append(run, d.Image)
+	if checkout {
+		// Fetch the PR head into /tmp/src, then run the CLI there. The
+		// script runs its git commands in a subshell: nothing it sets
+		// reaches the CLI.
+		run = append(run, "--entrypoint", "/bin/sh", d.Image, "-c", dockerCheckout, "codereview")
+	} else {
+		run = append(run, d.Image)
+	}
 	run = append(run, args...)
 
 	cmd := exec.Command(d.Binary, run...)

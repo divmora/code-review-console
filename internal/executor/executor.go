@@ -43,6 +43,9 @@ type Task struct {
 	ConfigYAML []byte
 	// Env holds secrets and settings for the job (tokens, provider keys).
 	Env map[string]string
+	// Checkout, for a review, is where to fetch the PR head from before
+	// the CLI runs (cross-file context). Nil: no checkout.
+	Checkout *Checkout
 	// CLIVersion is the code-review-bot release that runs the task. The
 	// executor sets it (the image tag, or the local binary's version); it
 	// decides how the approval rule and the command footer are passed.

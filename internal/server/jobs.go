@@ -297,6 +297,48 @@ type reviewOpts struct {
 	debounce time.Duration
 }
 
+// checkout is where a review job fetches the PR head from for the CLI's
+// cross-file context, with the job's own code host token; nil when
+// cross-file context is turned off or there is nothing to fetch. GitHub and
+// GitLab keep a ref for every PR head (forks included); Bitbucket fetches
+// the source branch, so a PR from a fork has no checkout.
+func (s *Server) checkout(ctx context.Context, tgt target, ref vcs.Ref, secrets map[string]string) *executor.Checkout {
+	if cf := s.tuning.Get(ctx).Engine.CrossFile; cf != nil && cf.Enabled != nil && !*cf.Enabled {
+		return nil
+	}
+	h := tgt.host
+	c := &executor.Checkout{URL: "https://" + ref.Host + "/" + ref.Repo + ".git"}
+	switch h.Platform {
+	case hosts.GitHub:
+		c.Refs = []string{fmt.Sprintf("refs/pull/%d/head", ref.Number)}
+		c.Username, c.Password = "x-access-token", secrets["GITHUB_TOKEN"]
+	case hosts.GitLab:
+		// The instance URL keeps a path prefix (relative URL root) and http.
+		if strings.EqualFold(urlHost(h.BaseURL), ref.Host) {
+			c.URL = strings.TrimRight(h.BaseURL, "/") + "/" + ref.Repo + ".git"
+		}
+		c.Refs = []string{fmt.Sprintf("refs/merge-requests/%d/head", ref.Number)}
+		c.Username, c.Password, c.Insecure = "oauth2", secrets["GITLAB_TOKEN"], h.SkipTLSVerify
+	case hosts.Bitbucket:
+		pr, err := tgt.client.GetPR(ctx, ref)
+		if err != nil || pr.HeadBranch == "" {
+			return nil
+		}
+		c.Refs = []string{"refs/heads/" + pr.HeadBranch}
+		if tok := secrets["BITBUCKET_TOKEN"]; tok != "" {
+			c.Username, c.Password = "x-token-auth", tok
+		} else {
+			c.Username, c.Password = "x-bitbucket-api-token-auth", secrets["BITBUCKET_API_TOKEN"]
+		}
+	default:
+		return nil
+	}
+	if c.Validate() != nil {
+		return nil
+	}
+	return c
+}
+
 // shortSHA is a commit's first 7 characters.
 func shortSHA(sha string) string {
 	if len(sha) > 7 {
@@ -437,6 +479,7 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 			return err
 		}
 		t.Full, t.Auto, t.Commands = cur.Full, cur.Auto, true
+		t.Checkout = s.checkout(ctx, tgt, ref, t.Env)
 		// Posting options are resolved when the job runs, so a change in
 		// the admin panel applies to reviews still waiting.
 		acc := s.access(ctx, ref)
