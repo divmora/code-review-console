@@ -26,6 +26,7 @@ type serverMetrics struct {
 	tokens   *metrics.Counter
 	comments *metrics.Counter
 	hooks    *metrics.Counter
+	retries  *metrics.Counter
 
 	// scores caches the latest score per repository (a database read)
 	// for scoreCacheFor.
@@ -67,6 +68,7 @@ func (s *Server) initMetrics() {
 	m.duration = m.reg.Histogram("codereview_job_duration_seconds", "How long finished jobs ran, by kind.", jobBuckets)
 	m.tokens = m.reg.Counter("codereview_model_tokens_total", "Model tokens used by finished jobs, by direction (input, output).")
 	m.comments = m.reg.Counter("codereview_review_comments_total", "Comments posted by reviews.")
+	m.retries = m.reg.Counter("codereview_job_retries_total", "Jobs put back to wait because they could not start for a transient reason, by kind and reason (namespace quota full, Kubernetes API busy or unavailable, image pull failing).")
 	m.hooks = m.reg.Counter("codereview_webhooks_total", "Webhook deliveries by platform and outcome (queued, ignored, duplicate, rejected, error).")
 	m.reg.Gauge("codereview_license_state", "The Divmora license state: 1 for the current one (none, active, grace, expired, invalid).", func() []metrics.Sample {
 		st := s.lic().Status()
@@ -150,6 +152,11 @@ func (m *serverMetrics) observeJob(r Record) {
 	m.tokens.Add(metrics.Labels{"direction": "input"}, float64(r.TokensIn))
 	m.tokens.Add(metrics.Labels{"direction": "output"}, float64(r.TokensOut))
 	m.comments.Add(nil, float64(r.Comments))
+}
+
+// observeRetry counts a job put back to wait after a transient error.
+func (m *serverMetrics) observeRetry(r Record) {
+	m.retries.Inc(metrics.Labels{"kind": strings.ReplaceAll(r.Kind, " ", "_"), "reason": r.lastWait})
 }
 
 // onFinish is the queue's hook for every finished job.

@@ -72,6 +72,7 @@ a:hover { text-decoration: underline; }
 .empty { padding: 18px 12px; color: var(--muted); }
 .plat { color: var(--muted); font-size: 12px; }
 .err { color: var(--bad); }
+.waiting { color: var(--warn); }
 footer { margin-top: 28px; color: var(--muted); font-size: 12px; }
 .periods { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; }
 .period { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
@@ -309,8 +310,10 @@ footer { margin-top: 28px; color: var(--muted); font-size: 12px; }
     set("pending", table(["Pull request", "Job", "Trigger", "Queued", "Starts", "Merged pushes"],
       d.pending.map(function (r) {
         var starts = ms(r.ready_at) > now ? ago(r.ready_at, now) : "next free worker";
+        var cell = [starts];
+        if (r.waiting) cell.push(el("div", { cls: "waiting", text: "waiting: " + r.waiting })); // could not start (issue #189)
         return el("tr", null, [pr(r), el("td", { text: r.kind }), el("td", { text: r.trigger }),
-          el("td", { text: ago(r.enqueued, now) }), el("td", { text: starts }), el("td", { cls: "num", text: r.merged })]);
+          el("td", { text: ago(r.enqueued, now) }), el("td", { cls: "wrap" }, cell), el("td", { cls: "num", text: r.merged })]);
       }), "The queue is empty."));
 
     var withScores = !d.redacted && d.recent.some(function (r) { return r.scores; });

@@ -1249,6 +1249,16 @@ func (m *Memory) StartQueued(_ context.Context, id string) error {
 	return nil
 }
 
+func (m *Memory) WaitQueued(_ context.Context, id string, readyAt time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if q, ok := m.queued[id]; ok {
+		q.StartedAt, q.ReadyAt = time.Time{}, readyAt
+		m.queued[id] = q
+	}
+	return nil
+}
+
 func (m *Memory) DeleteQueued(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

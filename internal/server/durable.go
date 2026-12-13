@@ -105,6 +105,16 @@ func (s *Server) savedStarted(r Record) {
 	}
 }
 
+// savedWaits records that a job waits again after a transient error.
+func (s *Server) savedWaits(r Record) {
+	s.metrics.observeRetry(r)
+	if r.durable != "" && s.store != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = s.store.WaitQueued(ctx, r.durable, r.ReadyAt)
+	}
+}
+
 func (s *Server) savedDone(id string) {
 	if id != "" && s.store != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
