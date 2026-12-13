@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.17.0](https://github.com/divmora/code-review-console/compare/v0.16.0...v0.17.0) (2026-12-13)
+
+
+### Features
+
+* **admin:** hide the Code host field when only one host is configured ([#185](https://github.com/divmora/code-review-console/issues/185)) ([#200](https://github.com/divmora/code-review-console/issues/200)) ([b506a25](https://github.com/divmora/code-review-console/commit/b506a25b5cc009d09aeeccf8cc3a81c6472d73f0))
+* **admin:** pick platform and host from the configured code hosts ([#182](https://github.com/divmora/code-review-console/issues/182)) ([#198](https://github.com/divmora/code-review-console/issues/198)) ([a09a856](https://github.com/divmora/code-review-console/commit/a09a856f7b798afbc10fa141881361a792f1e337))
+* bundle code-review-bot 0.11.0 ([#201](https://github.com/divmora/code-review-console/issues/201)) ([005d81a](https://github.com/divmora/code-review-console/commit/005d81ab4d26022a275c696a804404b3d3da144c))
+* bundle code-review-bot 0.12.1 ([#206](https://github.com/divmora/code-review-console/issues/206)) ([e80251f](https://github.com/divmora/code-review-console/commit/e80251f5321133cdb3b9d92b12ec842600eb2a1b))
+* **executor:** try again when Kubernetes can't start a review for now ([#189](https://github.com/divmora/code-review-console/issues/189)) ([#205](https://github.com/divmora/code-review-console/issues/205)) ([3fec22a](https://github.com/divmora/code-review-console/commit/3fec22a4ff35c23833127d4bcc31c6843eaaf1f9))
+* **impact:** count each finding once per merge request ([#193](https://github.com/divmora/code-review-console/issues/193)) ([5f13894](https://github.com/divmora/code-review-console/commit/5f138949eb9145388cf0446a059f8138c5493ae8)), closes [#187](https://github.com/divmora/code-review-console/issues/187)
+* **impact:** track what happened to each finding ([#204](https://github.com/divmora/code-review-console/issues/204)) ([20fe248](https://github.com/divmora/code-review-console/commit/20fe248b93c7f236be401d1ccc52870927484b35))
+* **queue:** coalesce reviews per merge request ([#188](https://github.com/divmora/code-review-console/issues/188)) ([#202](https://github.com/divmora/code-review-console/issues/202)) ([c251c3b](https://github.com/divmora/code-review-console/commit/c251c3b793e6767d54bde3a607ad067a4c9dd435))
+* **repos:** Remove in the row menu, bulk Remove and a stale filter ([#184](https://github.com/divmora/code-review-console/issues/184)) ([#197](https://github.com/divmora/code-review-console/issues/197)) ([a820761](https://github.com/divmora/code-review-console/commit/a82076199f5350b27f25a708be26f82aa23518ec))
+* **repos:** say what Remove loses and offer Disable instead ([#192](https://github.com/divmora/code-review-console/issues/192)) ([aebd4fa](https://github.com/divmora/code-review-console/commit/aebd4fa1ea56001f4bec5cb6533dcc92dcc98294)), closes [#180](https://github.com/divmora/code-review-console/issues/180)
+* **reviews:** expand each finding to its body, suggestion, verdict and discussion link ([#194](https://github.com/divmora/code-review-console/issues/194)) ([461a790](https://github.com/divmora/code-review-console/commit/461a790abfb670d0f56eaf44fd06fbe9fdc0932e))
+* **reviews:** explain code host errors instead of showing raw responses ([#191](https://github.com/divmora/code-review-console/issues/191)) ([ba58708](https://github.com/divmora/code-review-console/commit/ba587080f898ebe5c4e5bcb3fd35121e48a6e6e7))
+* support code-review-bot 0.10.0 and bundle it ([#195](https://github.com/divmora/code-review-console/issues/195)) ([213f806](https://github.com/divmora/code-review-console/commit/213f806e7ef13728128d85f7721d5c395cd6fbd1))
+
+
+### Bug Fixes
+
+* **build:** run the pinned pnpm with npx when pnpm isn't installed ([#175](https://github.com/divmora/code-review-console/issues/175)) ([c4dcfbd](https://github.com/divmora/code-review-console/commit/c4dcfbd548be8b7a1f8165b4b930b3964e3bc851))
+* **models:** refuse to delete a profile a rule or the verify model uses ([#183](https://github.com/divmora/code-review-console/issues/183)) ([#203](https://github.com/divmora/code-review-console/issues/203)) ([45fd813](https://github.com/divmora/code-review-console/commit/45fd813eaaa409c3ac421440999acdc098a4e107))
+* **repos:** adding a listed repository no longer overwrites it ([#196](https://github.com/divmora/code-review-console/issues/196)) ([f38aaf6](https://github.com/divmora/code-review-console/commit/f38aaf6503144554621d28b7fd180fc6a68cb0b2)), closes [#181](https://github.com/divmora/code-review-console/issues/181)
+
 ## [0.16.0](https://github.com/divmora/code-review-console/compare/v0.15.0...v0.16.0) (2026-11-30)
 
 
