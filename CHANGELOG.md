@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.18.0](https://github.com/divmora/code-review-console/compare/v0.17.0...v0.18.0) (2026-12-13)
+
+
+### Features
+
+* **deploy:** Helm chart for Kubernetes installs ([#207](https://github.com/divmora/code-review-console/issues/207)) ([2617ac4](https://github.com/divmora/code-review-console/commit/2617ac4125a2709e2860077866cfea40021d911c))
+
+
+### Bug Fixes
+
+* **models:** refuse deleting a profile the review defaults use ([#209](https://github.com/divmora/code-review-console/issues/209)) ([25f6f27](https://github.com/divmora/code-review-console/commit/25f6f27032dab00b7cfd59fa3ef83f500843b84b))
+
 ## [0.17.0](https://github.com/divmora/code-review-console/compare/v0.16.0...v0.17.0) (2026-12-13)
 
 

@@ -5,8 +5,8 @@ description: >-
   code-review-bot. Runs each review as a Kubernetes Job.
 type: application
 # Chart and app versions move together and are bumped by release-please.
-version: 0.16.0 # x-release-please-version
-appVersion: "0.16.0" # x-release-please-version
+version: 0.18.0 # x-release-please-version
+appVersion: "0.18.0" # x-release-please-version
 kubeVersion: ">=1.27.0-0"
 home: https://github.com/divmora/code-review-console
 sources:
