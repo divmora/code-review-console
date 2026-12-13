@@ -1,0 +1,45 @@
+{{- if and (include "crc.kubernetes" .) .Values.rbac.create }}
+# What the console needs in the jobs' namespace (docs/deploy.md, Kubernetes).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "crc.fullname" . }}
+  namespace: {{ include "crc.jobsNamespace" . }}
+  labels:
+    {{- include "crc.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "delete"]
+  # patch: make each job's Secret owned by its Job, so it is deleted with it.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  {{- if .Values.rbac.events }}
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "crc.fullname" . }}
+  namespace: {{ include "crc.jobsNamespace" . }}
+  labels:
+    {{- include "crc.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "crc.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "crc.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

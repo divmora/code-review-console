@@ -1,0 +1,22 @@
+# Trial install: bundled PostgreSQL, OIDC sign-in, Ingress, the local executor.
+console:
+  baseUrl: https://review.example.com
+  executor: local
+  trustedProxyHops: 1
+oidc:
+  issuer: https://accounts.google.com
+  allowedEmails: [admin@example.com]
+secret:
+  secretKey: ci-only-secret-key-0123456789abcdef0123
+  oidcClientId: client-id
+  oidcClientSecret: client-secret
+ingress:
+  enabled: true
+  className: nginx
+  tls:
+    - secretName: review-tls
+      hosts: [review.example.com]
+postgresql:
+  enabled: true
+  auth:
+    password: ci-password

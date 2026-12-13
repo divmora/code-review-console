@@ -1,0 +1,50 @@
+{{- if .Values.tests.enabled }}
+# `helm test <release>`: asks the review CLI the executor runs to validate the
+# console's effective config (executor settings and model profiles saved in
+# the admin panel). Reads the database only.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "crc.fullname" . }}-check-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "crc.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  serviceAccountName: {{ include "crc.serviceAccountName" . }}
+  automountServiceAccountToken: {{ ternary true false (eq .Values.console.executor "kubernetes") }}
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  securityContext:
+    {{- toYaml .Values.podSecurityContext | nindent 4 }}
+  containers:
+    - name: check-config
+      image: {{ include "crc.image" . }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      args: ["check-config"]
+      env:
+        {{- include "crc.env" . | nindent 8 }}
+      envFrom:
+        {{- include "crc.envFrom" . | nindent 8 }}
+      resources:
+        {{- toYaml .Values.resources | nindent 8 }}
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      volumeMounts:
+        {{- include "crc.volumeMounts" . | nindent 8 }}
+  volumes:
+    {{- include "crc.volumes" . | nindent 4 }}
+  {{- with .Values.nodeSelector }}
+  nodeSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

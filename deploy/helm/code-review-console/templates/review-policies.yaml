@@ -1,0 +1,52 @@
+{{- if include "crc.kubernetes" . }}
+{{- with .Values.reviewJobs.networkPolicy }}
+{{- if .enabled }}
+# Review pods (label codereview/role: review) get DNS and HTTPS to public
+# addresses only. See docs/deploy.md, Review pods' network access.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "crc.fullname" $ }}-review-pods
+  namespace: {{ include "crc.jobsNamespace" $ }}
+  labels:
+    {{- include "crc.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      codereview/role: review
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        {{- toYaml (list .dnsSelector) | nindent 8 }}
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            {{- with .blockedCidrs }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+      ports:
+        - { port: 443, protocol: TCP }
+    {{- with .extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- if .Values.reviewJobs.resourceQuota.enabled }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: {{ include "crc.fullname" . }}-reviews
+  namespace: {{ include "crc.jobsNamespace" . }}
+  labels:
+    {{- include "crc.labels" . | nindent 4 }}
+spec:
+  hard:
+    {{- toYaml .Values.reviewJobs.resourceQuota.hard | nindent 4 }}
+{{- end }}
+{{- end }}

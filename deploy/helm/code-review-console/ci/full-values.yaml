@@ -1,0 +1,69 @@
+# Everything on: separate jobs namespace, review service account with a cloud
+# identity, network policy, quota, config file, several replicas, monitoring.
+replicaCount: 2
+console:
+  baseUrl: https://review.example.com
+  trustedProxyHops: 1
+  sessionTTL: 8h
+  hsts: true
+  env:
+    CODEREVIEW_CONSOLE_HSTS_INCLUDE_SUBDOMAINS: "true"
+oidc:
+  issuer: https://login.microsoftonline.com/tenant/v2.0
+  scopes: [openid, email, profile]
+  allowedGroups: [code-review-admins]
+  operatorGroups: [code-review-operators]
+  viewerGroups: [engineering]
+  subjectClaim: oid
+  requireEmailVerified: false
+secret:
+  databaseUrl: postgres://console:secret@db.example.com:5432/console?sslmode=require
+  secretKey: ci-only-secret-key-0123456789abcdef0123
+  oidcClientId: client-id
+  oidcClientSecret: client-secret
+  cookieSecret: ci-only-cookie-secret-0123456789abcdef
+  extra:
+    ANTHROPIC_API_KEY: sk-ant-ci
+config:
+  executor:
+    kubernetes:
+      ca_bundle:
+        secret: corporate-ca
+        key: ca.crt
+reviewJobs:
+  namespace: code-review-jobs
+  serviceAccount:
+    create: true
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/code-review
+  networkPolicy:
+    enabled: true
+    extraEgress:
+      - to: [{ ipBlock: { cidr: 10.20.30.40/32 } }]
+        ports: [{ port: 443, protocol: TCP }]
+  resourceQuota:
+    enabled: true
+    hard:
+      pods: "8"
+      count/jobs.batch: "40"
+      requests.cpu: "8"
+      limits.cpu: "8"
+      requests.memory: 8Gi
+      limits.memory: 8Gi
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+  tls:
+    - secretName: review-tls
+      hosts: [review.example.com]
+podDisruptionBudget:
+  enabled: true
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: code-review-console

@@ -5,9 +5,10 @@ Each release publishes:
 | Artifact | Where | Contains |
 |---|---|---|
 | Container image | `ghcr.io/divmora/code-review-console:X.Y.Z` (linux/amd64, linux/arm64) | the console, the admin UI, and the pinned `codereview` CLI for the local executor |
+| Helm chart | `oci://ghcr.io/divmora/charts/code-review-console`, version `X.Y.Z` | the console Deployment, the RBAC for review Jobs, Secrets, optional Ingress, review pod NetworkPolicy and quota; see [Helm](#helm) |
 | Binaries | the GitHub release (Linux and macOS; amd64, arm64). There is no Windows build: use the container image there | the console only; install the CLI from [code-review-bot](https://github.com/divmora/code-review-bot/releases) |
 
-Both include every feature; a license key turns the paid ones on (see [License](#license)).
+All include every feature; a license key turns the paid ones on (see [License](#license)).
 
 The admin UI is built into the binary: there is nothing else to serve.
 
@@ -187,6 +188,85 @@ To run a published image instead of building, replace `build: .` with
 ## Kubernetes
 
 Run the console as a Deployment with the `kubernetes` executor, so each review is its own Job.
+The [Helm chart](#helm) sets all of this up; the rest of this section explains what it creates,
+for installs without Helm and for tuning.
+
+### Helm
+
+Each release publishes a chart with the same version as the console, and its image tag defaults to
+that version. You need PostgreSQL 13+ (a managed database such as RDS or Cloud SQL is best), an
+OIDC client for admin sign-in, and an ingress controller or load balancer for webhooks.
+
+```bash
+kubectl create namespace code-review
+helm show values oci://ghcr.io/divmora/charts/code-review-console --version X.Y.Z > values.yaml
+# edit values.yaml, then:
+helm install code-review oci://ghcr.io/divmora/charts/code-review-console \
+  --version X.Y.Z --namespace code-review -f values.yaml
+helm test code-review --namespace code-review      # runs check-config
+```
+
+A minimal `values.yaml`:
+
+```yaml
+console:
+  baseUrl: https://review.example.com
+  trustedProxyHops: 1                # behind one ingress controller
+oidc:
+  issuer: https://accounts.google.com
+  allowedEmails: [admin@example.com]
+secret:
+  databaseUrl: postgres://console:change-me@db.example.com:5432/console?sslmode=require
+  secretKey: ""                      # openssl rand -base64 32; keep a copy
+  oidcClientId: ""
+  oidcClientSecret: ""
+  extra:
+    ANTHROPIC_API_KEY: ""            # a model profile names its variable (api_key_env)
+ingress:
+  enabled: true
+  className: nginx
+  tls: [{ secretName: code-review-tls, hosts: [review.example.com] }]
+```
+
+Register `https://review.example.com/admin/callback` as the OIDC redirect URI. Then sign in and
+follow **Setup**: code hosts, model profiles, settings, the Executor page and the license are
+managed in the admin panel, not in values. The `kubernetes` executor needs a license with the
+`executors` feature; until one is added under License, the panel says reviews are paused. Set
+`console.executor: local` to run reviews inside the console pod with the free core instead.
+
+What the chart does, and the values for it ([full list](../deploy/helm/code-review-console/README.md),
+checked by `values.schema.json`):
+
+- **Secrets.** By default the chart creates a Secret from `secret.*`, and every key in it becomes an
+  environment variable of the console. To keep secrets out of values, create your own Secret
+  (External Secrets, Sealed Secrets, Vault…) with the variable names as keys (`DATABASE_URL`,
+  `CODEREVIEW_CONSOLE_SECRET_KEY`, `CODEREVIEW_CONSOLE_OIDC_CLIENT_ID`,
+  `CODEREVIEW_CONSOLE_OIDC_CLIENT_SECRET`, model keys…) and set `secret.existingSecret`. Without
+  `secret.secretKey` or a database the install fails with a message instead of starting a console
+  that can't work.
+- **Review Jobs** run in the release namespace, or in `reviewJobs.namespace` (it must exist). The chart
+  creates the Role below there and binds it to the console's service account. Review pods get no
+  service account token; `reviewJobs.serviceAccount` creates one for a cloud identity (IRSA, Workload
+  Identity). `reviewJobs.image` is the bot image, used until a version is saved on the Executor page.
+- **Review pods' network and quota.** `reviewJobs.networkPolicy.enabled` adds the
+  [NetworkPolicy below](#review-pods-network-access) (add a private GitLab or LLM gateway under
+  `extraEgress`), and `reviewJobs.resourceQuota` a quota sized as in
+  [Sizing the namespace quota](#sizing-the-namespace-quota).
+- **Several replicas** need `secret.cookieSecret`. The console pod runs as a non-root user with a
+  read-only root filesystem and `/healthz` probes; a startup probe gives migrations time after an
+  upgrade.
+- **A trial database.** `postgresql.enabled: true` runs a single PostgreSQL pod with a volume and a
+  generated password (kept on upgrades and on uninstall) and points `DATABASE_URL` at it. It has no
+  backups or failover: use your own database in production. To move off it, `pg_dump` it into the new
+  database, set `secret.databaseUrl` and turn it off.
+- `helm test` runs `code-review-console check-config` with the console's settings: it asks the review
+  CLI (in a Job, with the `kubernetes` executor) to validate the config. Run it after every upgrade.
+
+Upgrade with `helm upgrade code-review oci://ghcr.io/divmora/charts/code-review-console --version
+X.Y.Z -n code-review -f values.yaml` after reading the release notes and [Upgrading](#upgrading).
+
+### Without Helm
+
 The console's service account needs only these permissions, in the namespace where the jobs run:
 
 ```yaml
@@ -660,12 +740,12 @@ applies the import within 5 seconds, without a restart (versions before 0.12 nee
 ## Upgrading
 
 1. Read the release notes for a new minimum CLI version.
-2. Update the image or binary. For `docker` or `kubernetes` executors, change the CLI version on the
+2. Update the image or binary (with Helm: `helm upgrade` to the chart of the new version). For `docker` or `kubernetes` executors, change the CLI version on the
    **Executor** page.
 3. Run `check-config`.
 4. Restart. Database migrations apply automatically. On SIGTERM the console stops taking work and
    gives running reviews up to 2 minutes to finish; give the container at least that long
-   (Kubernetes `terminationGracePeriodSeconds: 150`). Reviews, answers and help replies
+   (Kubernetes `terminationGracePeriodSeconds: 150`, the chart's default). Reviews, answers and help replies
    that are still waiting (including pushes inside the wait-after-push window) are saved in the
    database and queued again when the console is back, with the wait they had left. A review that
    was running when the console stopped isn't run again on its own (it could post its comments

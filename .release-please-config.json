@@ -8,7 +8,11 @@
       "bump-minor-pre-major": true,
       "bump-patch-for-minor-pre-major": false,
       "extra-files": [
-        "internal/version/version.go"
+        "internal/version/version.go",
+        {
+          "type": "generic",
+          "path": "deploy/helm/code-review-console/Chart.yaml"
+        }
       ]
     }
   }

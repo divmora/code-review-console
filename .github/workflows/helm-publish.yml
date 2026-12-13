@@ -1,0 +1,25 @@
+name: Helm Chart Publish
+
+# Pushes deploy/helm/code-review-console to oci://ghcr.io/divmora/charts on
+# every release tag. release-please keeps the chart version equal to the app
+# version, so the chart for v0.17.0 is published as 0.17.0.
+on:
+  push:
+    tags: [ 'v*.*.*' ]
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag to publish the chart from (e.g. v0.17.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    uses: divmora/.github/.github/workflows/helm-publish.yml@main
+    with:
+      chart-directory: 'deploy/helm/code-review-console'
+      tag-name: ${{ inputs.tag_name || '' }}

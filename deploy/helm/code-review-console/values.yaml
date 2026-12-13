@@ -1,0 +1,292 @@
+# Default values for code-review-console.
+# Every key is documented in README.md and validated by values.schema.json.
+#
+# Only what the console needs to start lives here. Code hosts, model profiles,
+# settings, the Executor page (bot version, CPU, memory, scheduling) and the
+# license key are managed in the admin panel and stored in the database.
+
+image:
+  repository: ghcr.io/divmora/code-review-console
+  # Defaults to the chart's appVersion.
+  tag: ""
+  # Pin by digest (sha256:...). Takes precedence over tag when set.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Extra labels added to every resource the chart creates.
+commonLabels: {}
+
+# More than one replica needs secret.cookieSecret (or the key in your own
+# Secret). Replicas share the queue's state through the database.
+replicaCount: 1
+
+console:
+  # Public URL of the console (required): admin sign-in redirect and the
+  # webhook URLs the admin panel shows. Usually https://<ingress host>.
+  baseUrl: ""
+  # kubernetes: each review is a Job in reviewJobs.namespace (needs a license
+  # with the `executors` feature; without one, reviews pause until a key is
+  # added under License). local: the codereview CLI bundled in the console
+  # image runs inside the console pod (free core).
+  executor: kubernetes
+  # How many proxies are in front, to record real client IPs (usually 1 behind
+  # an ingress controller). 0 leaves it unset. See docs/deploy.md, Client addresses.
+  trustedProxyHops: 0
+  # Or the proxies' own IPs instead of a hop count. Never a client range.
+  trustedProxies: []
+  # Admin session length, e.g. 12h. Empty: the console's default.
+  sessionTTL: ""
+  # Strict-Transport-Security when baseUrl is https. null: the console's default (on).
+  hsts: null
+  # Any other startup variable (`code-review-console env` lists them), as
+  # name: value. Values here are not secret: put secrets in the Secret.
+  env: {}
+
+# Admin sign-in with OpenID Connect. The client ID and secret go in the Secret
+# (secret.oidcClientId, secret.oidcClientSecret). Lists are joined with commas.
+# Domain, group, operator and viewer rules need a license with `sso_rules`.
+oidc:
+  issuer: ""
+  scopes: []
+  allowedEmails: []
+  allowedDomains: []
+  allowedGroups: []
+  allowedSubjects: []
+  operatorEmails: []
+  operatorGroups: []
+  operatorSubjects: []
+  viewerEmails: []
+  viewerGroups: []
+  viewerSubjects: []
+  groupsClaim: ""
+  subjectClaim: ""
+  # null: the console's default (true).
+  requireEmailVerified: null
+
+# Secrets. Every key of the chart's Secret (or of existingSecret) becomes an
+# environment variable of the console. With existingSecret, use the variable
+# names as keys: DATABASE_URL, CODEREVIEW_CONSOLE_SECRET_KEY,
+# CODEREVIEW_CONSOLE_OIDC_CLIENT_ID, CODEREVIEW_CONSOLE_OIDC_CLIENT_SECRET, and
+# optionally CODEREVIEW_CONSOLE_COOKIE_SECRET, CODEREVIEW_CONSOLE_LICENSE,
+# CODEREVIEW_CONSOLE_REGISTRY_USERNAME/_PASSWORD and model API keys.
+secret:
+  create: true
+  # Use a Secret you manage (External Secrets, Sealed Secrets, Vault, ...).
+  existingSecret: ""
+  annotations: {}
+  # Required: PostgreSQL 13+ URL, unless postgresql.enabled.
+  databaseUrl: ""
+  # Required: encrypts code host tokens. `openssl rand -base64 32`. Keep it
+  # safe: if it is lost, stored tokens must be entered again.
+  secretKey: ""
+  oidcClientId: ""
+  oidcClientSecret: ""
+  # 32+ random characters; required with more than one replica.
+  cookieSecret: ""
+  # Optional override. Normally the key is pasted under License in the panel.
+  license: ""
+  # Optional read-only credentials for a private review image registry.
+  registryUsername: ""
+  registryPassword: ""
+  # Model API keys and other variables forwarded to review jobs, e.g.
+  #   ANTHROPIC_API_KEY: sk-ant-...
+  # A model profile names its variable (api_key_env).
+  extra: {}
+
+# Optional console.yaml (see examples/console.yaml). Rarely needed: every
+# startup setting has a value above, and code hosts, models and settings are
+# managed in the admin panel (keys for those in a file are only copied into
+# the database once). Use it for what has no other place, such as a CA bundle
+# Secret for review pods (executor.kubernetes.ca_bundle). ${VAR} is replaced
+# with the console's environment variable VAR. Rendered into a Secret and
+# mounted read-only.
+config: {}
+# Or mount your own Secret holding console.yaml.
+existingConfigSecret: ""
+existingConfigSecretKey: console.yaml
+
+serviceAccount:
+  create: true
+  # Defaults to the chart fullname when empty.
+  name: ""
+  annotations: {}
+
+# With console.executor=kubernetes: a Role and RoleBinding in
+# reviewJobs.namespace for what the console does there.
+rbac:
+  create: true
+  # List events, to notice at once a review pod Kubernetes refuses to create
+  # (quota, LimitRange, admission webhook). Optional.
+  events: true
+
+# Review Jobs (console.executor=kubernetes).
+reviewJobs:
+  # Repository and tag of the code-review-bot image. The tag is used until a
+  # version is saved on the admin panel's Executor page.
+  image: ghcr.io/divmora/code-review-bot:0.12.1
+  # Namespace the Jobs run in. Empty: the release namespace. Another namespace
+  # must exist already; the chart puts the Role and optional policies there.
+  namespace: ""
+  # Service account of review pods, only for a cloud identity (IRSA, EKS Pod
+  # Identity, GKE Workload Identity for Bedrock or Vertex).
+  serviceAccount:
+    create: false
+    # Defaults to <fullname>-review when create is true.
+    name: ""
+    annotations: {}
+  # Review pods get no Kubernetes API token unless this is true.
+  automountServiceAccountToken: false
+  # A NetworkPolicy for review pods: DNS, plus HTTPS to public addresses only
+  # (no metadata endpoint, no private ranges). Add a private GitLab or LLM
+  # gateway under extraEgress.
+  networkPolicy:
+    enabled: false
+    dnsSelector:
+      namespaceSelector: {}
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    blockedCidrs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+    extraEgress: []
+  # A ResourceQuota for the jobs' namespace. See docs/deploy.md, Sizing the
+  # namespace quota. Left off when hard is empty.
+  resourceQuota:
+    enabled: false
+    hard: {}
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # Defaults to the host of console.baseUrl when empty.
+  host: ""
+  path: /
+  pathType: Prefix
+  # e.g. [{ secretName: code-review-tls, hosts: [review.example.com] }]
+  tls: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+podAnnotations: {}
+podLabels: {}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
+# Size of the /tmp and home emptyDirs (the local executor runs reviews there).
+tmpSizeLimit: 1Gi
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+extraEnv: []
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+
+# Migrations run at start, so the first start after an upgrade can take a while.
+startupProbe:
+  httpGet: { path: /healthz, port: http }
+  periodSeconds: 5
+  failureThreshold: 60
+livenessProbe:
+  httpGet: { path: /healthz, port: http }
+  periodSeconds: 20
+  failureThreshold: 3
+readinessProbe:
+  httpGet: { path: /healthz, port: http }
+  periodSeconds: 10
+  failureThreshold: 3
+
+# On SIGTERM the console gives running reviews up to 2 minutes to finish.
+terminationGracePeriodSeconds: 150
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+# Prometheus Operator ServiceMonitor. Turn on /metrics under Settings →
+# Prometheus metrics first, and put its token in a Secret named here.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  labels: {}
+  bearerTokenSecret:
+    name: ""
+    key: token
+
+# A single-pod PostgreSQL for trials and demos: no backups, no high
+# availability. Use your own database in production (secret.databaseUrl).
+postgresql:
+  enabled: false
+  image:
+    repository: docker.io/library/postgres
+    tag: "17"
+    pullPolicy: IfNotPresent
+  auth:
+    username: console
+    database: console
+    # Generated on install and kept on upgrades when empty.
+    password: ""
+    # Or a Secret you manage, with the password under existingSecretKey.
+    existingSecret: ""
+    existingSecretKey: password
+  persistence:
+    enabled: true
+    size: 8Gi
+    storageClass: ""
+    accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    fsGroup: 999
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# `helm test` runs `code-review-console check-config`: the review CLI
+# validates the effective config (with the kubernetes executor, in a Job).
+tests:
+  enabled: true

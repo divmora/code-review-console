@@ -110,7 +110,8 @@ Then sign in and follow **Setup**: code hosts, model profiles and the license ar
 - GitHub App setup: [docs/github-app.md](docs/github-app.md)
 - GitLab webhooks: [docs/gitlab.md](docs/gitlab.md)
 - Admin sign-in (OIDC): [docs/admin.md](docs/admin.md)
-- Deploying, upgrading and CLI compatibility: [docs/deploy.md](docs/deploy.md)
+- Deploying, upgrading and CLI compatibility: [docs/deploy.md](docs/deploy.md); on Kubernetes, the
+  [Helm chart](docs/deploy.md#helm) (`oci://ghcr.io/divmora/charts/code-review-console`)
 - Check what reviews will run with: `code-review-console check-config`
 
 ## Executors
