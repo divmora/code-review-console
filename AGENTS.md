@@ -50,6 +50,11 @@ Changing this contract means changing the bot's CLI too; keep them in step.
   is stopped only when a push names a newer head than the automatic review it runs for (issue #188:
   `Job.Supersedes`, recorded as skipped); reviews asked for by command or from the admin panel, and
   `Queue.Cancel`, never stop a running one.
+- **Retry only what never ran** (issue #189): an executor returns `executor.TransientError` only
+  when the CLI never started (Job/Secret create refused by a quota or a 429/5xx API server, a pod
+  refused by the quota, an image pull that may work later). The queue puts such a job back to wait
+  with backoff (`Queue.retry`, saved copy via `WaitQueued`); Run uses `WillRetry` to post nothing
+  until the last try. Never mark an error transient once the review pod may have run.
 - **Allowlist fails closed**: unknown repos are recorded as `inherit`; with no matching rule they
   are not reviewed, and store errors (repos or rules) mean "not reviewed". Precedence lives in
   `store.Resolve` only: repository mode, then the most specific rule, then the default.

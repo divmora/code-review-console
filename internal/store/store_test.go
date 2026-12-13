@@ -1111,6 +1111,17 @@ func TestQueuedJobsAndClaims(t *testing.T) {
 	if handed, _ := p.ClaimQueued(ctx, "next", 90*time.Second); len(handed) != 2 {
 		t.Errorf("a stopped replica hands its jobs over at once: %+v", handed)
 	}
+	// A started job that could not start waits again (issue #189).
+	_ = p.PutQueued(ctx, QueuedJob{ID: "w1", Key: "review:w", Owner: "gone2", Kind: "review", Payload: pay, ReadyAt: time.Now()})
+	_ = p.StartQueued(ctx, "w1")
+	due := time.Now().Add(time.Hour).Truncate(time.Millisecond)
+	if err := p.WaitQueued(ctx, "w1", due); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := p.ClaimQueued(ctx, "next", 90*time.Second); len(w) != 1 || !w[0].StartedAt.IsZero() || !w[0].ReadyAt.Equal(due) {
+		t.Errorf("waiting again, not interrupted: %+v", w)
+	}
+	_ = p.DeleteQueued(ctx, "w1")
 	_ = p.DeleteQueued(ctx, "g1")
 	var n int
 	_ = p.pool.QueryRow(ctx, `SELECT count(*) FROM queued_jobs`).Scan(&n)

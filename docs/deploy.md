@@ -226,8 +226,58 @@ Bind the Role to the console's service account with a RoleBinding. `patch` on se
 make each job's Secret owned by its Job, so Kubernetes deletes the Secret with the Job even if the
 console stops mid-review. Without it the console logs a warning and the Secret, which holds the job's
 tokens and provider keys, can be left behind. `list` on events is optional: with it, a review pod that
-Kubernetes refuses to create (a ResourceQuota, a LimitRange, an admission webhook) fails the review
-at once with the reason; without it, the review waits for its deadline.
+Kubernetes refuses to create (a ResourceQuota, a LimitRange, an admission webhook) is noticed at once,
+with the reason; without it, the review waits for its deadline.
+
+### When a review can't start
+
+A review whose Job or pod Kubernetes refuses for a reason that usually passes goes back to the queue
+and is tried again, instead of failing: a full ResourceQuota (`exceeded quota`), an API server that
+answers 429 or 5xx or doesn't answer, and an image pull that fails for a reason other than a missing
+image or tag (a registry outage or rate limit). It waits 30 seconds, then twice as long each time up
+to 5 minutes, and fails after 9 tries (about half an hour) with the last error. Nothing was posted on
+the merge request at that point, because the review CLI never ran; a review that already started is
+never retried. While it waits, the status dashboard's **Pending** list shows why, for example
+`waiting: namespace quota full, try 2 of 9`, a review that ran after a retry says so on **Reviews**
+(`ran on try 3 (namespace quota full)`), and `codereview_job_retries_total` counts the retries. A
+push to the same merge request joins the waiting review. A missing image, an RBAC refusal, a
+LimitRange or an admission webhook's refusal still fail the review at once.
+
+### Sizing the namespace quota
+
+A ResourceQuota on the jobs' namespace keeps a burst of reviews from taking over the cluster. Size it
+from **Reviews at once** (Settings, Queue; `server.workers` in old config files), the number of console
+replicas and the Executor page's job TTL, or reviews wait for the quota instead of a worker:
+
+- `count/jobs.batch`: finished Jobs count until their TTL removes them, so allow the running ones,
+  workers × replicas, plus the reviews that finish within one TTL (10 minutes by default). A
+  shorter TTL, such as 2 minutes, needs less.
+- `pods`: workers × replicas. Finished pods don't count.
+- `requests.cpu`, `requests.memory`, `requests.ephemeral-storage` and the matching `limits.*`:
+  workers × replicas × the Executor page's CPU, memory and disk (requests equal limits).
+- `count/secrets` or `secrets`: workers × replicas for the jobs' Secrets (deleted when a review
+  ends), plus the namespace's own Secrets.
+
+For example, 4 workers on 2 replicas with the default 1 CPU, 1Gi memory, 2Gi disk and a 10 minute
+TTL, at up to 30 reviews in 10 minutes:
+
+```yaml
+apiVersion: v1
+kind: ResourceQuota
+metadata: { name: code-review, namespace: code-review }
+spec:
+  hard:
+    pods: "8"
+    count/jobs.batch: "40"        # 8 running + 30 finished within the TTL, with room to spare
+    requests.cpu: "8"
+    limits.cpu: "8"
+    requests.memory: 8Gi
+    limits.memory: 8Gi
+    requests.ephemeral-storage: 16Gi
+    limits.ephemeral-storage: 16Gi
+```
+
+If the console shares the namespace, add its own pod and resources.
 
 Leave `CODEREVIEW_CONSOLE_KUBECONFIG` (`executor.kubernetes.kubeconfig`) empty to use the in-cluster
 config. Set `CODEREVIEW_CONSOLE_KUBE_SERVICE_ACCOUNT` (`executor.kubernetes.service_account`) only when review jobs need a cloud identity (for example IRSA,
@@ -543,6 +593,7 @@ gives a ready-made scrape config:
 | `codereview_start_time_seconds` | gauge | |
 | `codereview_queue_pending`, `codereview_queue_running`, `codereview_queue_capacity`, `codereview_workers` | gauge | |
 | `codereview_jobs_total` | counter | `kind` (review, full_review, answer, help), `state` (done, skipped, failed) |
+| `codereview_job_retries_total` | counter | `kind`, `reason` (namespace quota full, Kubernetes API busy, Kubernetes API unavailable, image pull failing) |
 | `codereview_job_duration_seconds` | histogram | `kind` |
 | `codereview_model_tokens_total` | counter | `direction` (input, output) |
 | `codereview_review_comments_total` | counter | |

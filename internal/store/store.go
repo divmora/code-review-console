@@ -681,6 +681,10 @@ type Store interface {
 	// still exists (it never inserts).
 	UpdateQueued(ctx context.Context, id string, payload json.RawMessage, readyAt time.Time) error
 	StartQueued(ctx context.Context, id string) error
+	// WaitQueued puts a started job back to wait until readyAt (it could
+	// not start, issue #189): a restart then queues it again instead of
+	// recording it as interrupted.
+	WaitQueued(ctx context.Context, id string, readyAt time.Time) error
 	DeleteQueued(ctx context.Context, id string) error
 	// ClaimQueued gives owner the saved jobs of replicas not seen for
 	// stale (their heartbeat stopped), once: each job goes to one replica.
@@ -2259,6 +2263,11 @@ func (p *Postgres) UpdateQueued(ctx context.Context, id string, payload json.Raw
 
 func (p *Postgres) StartQueued(ctx context.Context, id string) error {
 	_, err := p.pool.Exec(ctx, `UPDATE queued_jobs SET started_at = now() WHERE id = $1`, id)
+	return err
+}
+
+func (p *Postgres) WaitQueued(ctx context.Context, id string, readyAt time.Time) error {
+	_, err := p.pool.Exec(ctx, `UPDATE queued_jobs SET started_at = NULL, ready_at = $2 WHERE id = $1`, id, readyAt)
 	return err
 }
 

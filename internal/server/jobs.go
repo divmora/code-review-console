@@ -456,7 +456,7 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 			if errors.As(err, &re) && re.Logs != "" {
 				s.logger.Warn("review job failed", "pr", ref.String(), "executor", s.exec.Name(), "logs", tail(re.Logs, 2000))
 			}
-			if !cur.Auto {
+			if !cur.Auto && !WillRetry(ctx, err) { // a retry is no failure yet (issue #189)
 				_ = tgt.client.PostComment(context.WithoutCancel(ctx), &vcs.PR{Ref: ref}, "⚠️ The review failed: "+truncate(err.Error(), 500))
 			}
 			return err
@@ -574,6 +574,9 @@ func (s *Server) enqueueDiagram(tgt target, ref vcs.Ref, ov *config.Overrides, i
 				return err
 			}
 			res, err := s.exec.Run(ctx, t)
+			if err != nil && WillRetry(ctx, err) {
+				return err // tried again later (issue #189)
+			}
 			if err != nil {
 				msg := truncate(err.Error(), 500)
 				var re *executor.RunError

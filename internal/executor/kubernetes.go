@@ -262,7 +262,7 @@ func (k *Kubernetes) Run(ctx context.Context, t Task) (*Result, error) {
 		Data:       data,
 	}, metav1.CreateOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("create job secret: %w", err)
+		return nil, kubeTransient(ctx, fmt.Errorf("create job secret: %w", err))
 	}
 	cleanupSecret := func() {
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
@@ -275,7 +275,7 @@ func (k *Kubernetes) Run(ctx context.Context, t Task) (*Result, error) {
 	jobs := k.cs.BatchV1().Jobs(ns)
 	created, err := jobs.Create(ctx, job, metav1.CreateOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("create job: %w", err)
+		return nil, kubeTransient(ctx, fmt.Errorf("create job: %w", err))
 	}
 	// Garbage-collect the secret with the job if the console dies mid-run.
 	if err := k.ownSecret(ctx, sec.Name, created); err != nil {
@@ -472,7 +472,8 @@ func (k *Kubernetes) wait(ctx context.Context, name string) (bool, error) {
 }
 
 // checkPodStuck turns image-pull failures into errors instead of waiting
-// for the deadline.
+// for the deadline. A pull that may work later (a registry outage or rate
+// limit) is a TransientError; a missing image or tag is not.
 func (k *Kubernetes) checkPodStuck(ctx context.Context, name string) error {
 	pods, err := k.cs.CoreV1().Pods(k.cfg.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "codereview/job=" + name})
 	if err != nil {
@@ -484,7 +485,13 @@ func (k *Kubernetes) checkPodStuck(ctx context.Context, name string) error {
 	for _, cs := range pods.Items[0].Status.ContainerStatuses {
 		if w := cs.State.Waiting; w != nil {
 			switch w.Reason {
-			case "ErrImagePull", "ImagePullBackOff", "InvalidImageName", "CreateContainerConfigError":
+			case "ErrImagePull", "ImagePullBackOff":
+				err := fmt.Errorf("review pod cannot start: %s: %s", w.Reason, w.Message)
+				if imageMissing(w.Message) {
+					return err
+				}
+				return &TransientError{Reason: ReasonImagePull, Err: err}
+			case "InvalidImageName", "CreateContainerConfigError":
 				return fmt.Errorf("review pod cannot start: %s: %s", w.Reason, w.Message)
 			}
 		}
@@ -495,7 +502,8 @@ func (k *Kubernetes) checkPodStuck(ctx context.Context, name string) error {
 // checkCreateFailed reports a Job whose pod Kubernetes refuses to create
 // (a ResourceQuota, a LimitRange, an admission webhook) instead of waiting
 // for the deadline. It reads the Job's FailedCreate events, which needs
-// "list" on events; without that permission it does nothing.
+// "list" on events; without that permission it does nothing. A full
+// ResourceQuota is a TransientError: the queue tries again later.
 func (k *Kubernetes) checkCreateFailed(ctx context.Context, name string) error {
 	if k.noEvents.Load() {
 		return nil
@@ -511,7 +519,11 @@ func (k *Kubernetes) checkCreateFailed(ctx context.Context, name string) error {
 	}
 	for _, e := range evs.Items {
 		if e.Reason == "FailedCreate" && e.InvolvedObject.Name == name {
-			return fmt.Errorf("review pod cannot be created: %s", e.Message)
+			err := fmt.Errorf("review pod cannot be created: %s", e.Message)
+			if strings.Contains(e.Message, "exceeded quota") {
+				return &TransientError{Reason: ReasonQuota, Err: err}
+			}
+			return err
 		}
 	}
 	return nil

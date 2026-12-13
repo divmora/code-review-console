@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/divmora/code-review-console/internal/executor"
 	"github.com/divmora/code-review-console/internal/store"
 )
 
@@ -79,7 +82,14 @@ type Record struct {
 	Merged int `json:"merged"`
 	// durable is the saved copy's ID (see Job.Durable).
 	durable string
-	Error   string `json:"error,omitempty"`
+	// lastWait is the reason of the last transient error.
+	lastWait string
+	Error    string `json:"error,omitempty"`
+	// Retries counts the tries that could not start the job for a
+	// transient reason (issue #189); Waiting says why a pending job waits
+	// to try again ("namespace quota full, try 2 of 9").
+	Retries int    `json:"retries,omitempty"`
+	Waiting string `json:"waiting,omitempty"`
 	Report
 }
 
@@ -105,6 +115,8 @@ type Job struct {
 	// Durable is the ID of the job's saved copy in the database, so a
 	// waiting job survives a restart ("" = not saved).
 	Durable string
+	// retries is how many tries failed with a transient error.
+	retries int
 }
 
 // Superseded is the cancel cause of a running job a newer one replaced.
@@ -137,6 +149,44 @@ type pending struct {
 	job     *Job
 	readyAt time.Time
 	rec     *Record
+	// retry: waiting to try again after a transient error; a job merged
+	// in doesn't start sooner.
+	retry bool
+}
+
+// Retries of jobs that could not start for a transient reason, such as a
+// full namespace quota (issue #189): up to retryLimit more tries, waiting
+// retryBase, then twice as long each time up to retryMax (with jitter).
+// With the defaults a job gives up after about half an hour.
+const (
+	defaultRetryLimit = 8
+	defaultRetryBase  = 30 * time.Second
+	defaultRetryMax   = 5 * time.Minute
+)
+
+type tryKey struct{}
+
+// tryInfo is the try a job's context runs: n earlier tries failed with a
+// transient error, and limit more are allowed.
+type tryInfo struct{ n, limit int }
+
+// WillRetry reports whether the queue will run the job again after err:
+// a transient executor error (executor.TransientError) with tries left.
+// A job's Run uses it to keep quiet about a failure that isn't final.
+func WillRetry(ctx context.Context, err error) bool {
+	t, ok := ctx.Value(tryKey{}).(tryInfo)
+	return ok && executor.Transient(err) != nil && t.n < t.limit
+}
+
+// retryWait is how long to wait before try n+1 (n >= 1).
+func (q *Queue) retryWait(n int) time.Duration {
+	d := q.retryBase
+	for i := 1; i < n && d < q.retryMax; i++ {
+		d *= 2
+	}
+	d = min(d, q.retryMax)
+	// ±20% so jobs refused together don't all come back together.
+	return d - d/5 + time.Duration(rand.Int64N(int64(d/5)*2+1))
 }
 
 // Queue runs jobs on a fixed worker pool and keeps a short history.
@@ -170,9 +220,15 @@ type Queue struct {
 	// job, e.g. to persist it.
 	OnFinish func(Record)
 	// OnStart is called (outside the lock) when a job starts running;
-	// OnDrop with the saved copy's ID of a job a newer one replaced.
+	// OnDrop with the saved copy's ID of a job a newer one replaced;
+	// OnRetry when a job goes back to wait after a transient error.
 	OnStart func(Record)
 	OnDrop  func(durable string)
+	OnRetry func(Record)
+
+	retryLimit int
+	retryBase  time.Duration
+	retryMax   time.Duration
 }
 
 // NewQueue starts workers. history is how many finished jobs to keep.
@@ -186,7 +242,8 @@ func NewQueue(workers, limit int, timeout time.Duration, history int, logger *sl
 		pending: map[string]*pending{}, running: map[string]*Record{},
 		active: map[string]activeJob{}, lastDone: map[string]time.Time{},
 		ready: make(chan string, readyCap), ctx: ctx, cancel: cancel, started: time.Now(),
-		shrink: make(chan struct{}, 64),
+		shrink:     make(chan struct{}, 64),
+		retryLimit: defaultRetryLimit, retryBase: defaultRetryBase, retryMax: defaultRetryMax,
 	}
 	q.mu.Lock()
 	q.setWorkers(workers)
@@ -243,6 +300,14 @@ func (q *Queue) Resize(workers, limit int, timeout time.Duration, history int) {
 	}
 }
 
+// SetRetry changes how often and how long a job that could not start for
+// a transient reason is tried again (limit 0: never).
+func (q *Queue) SetRetry(limit int, base, maxWait time.Duration) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.retryLimit, q.retryBase, q.retryMax = max(0, limit), base, max(base, maxWait)
+}
+
 // Workers is the configured number of workers.
 func (q *Queue) Workers() int {
 	q.mu.Lock()
@@ -283,13 +348,20 @@ func (q *Queue) Submit(j *Job) error {
 		if p.job.Durable != j.Durable {
 			dropped = p.job.Durable
 		}
-		p.job = j
 		p.rec.durable = j.Durable
-		p.readyAt = now.Add(j.Delay)
+		if p.retry {
+			// Still waiting for the quota (or the API server): the newer
+			// job waits too, and counts the tries already made.
+			j.retries = p.job.retries
+			p.readyAt = later(p.readyAt, now.Add(j.Delay))
+		} else {
+			p.readyAt = now.Add(j.Delay)
+		}
+		p.job = j
 		p.rec.Meta = j.Meta
 		p.rec.ReadyAt = p.readyAt
 		p.rec.Merged++
-		q.schedule(j.Key, j.Delay)
+		q.schedule(j.Key, time.Until(p.readyAt))
 		return nil
 	}
 	if len(q.pending) >= q.limit {
@@ -393,7 +465,9 @@ func (q *Queue) runKey(key string) {
 	rec.State = Running
 	rec.Started = time.Now()
 	q.running[key] = rec
+	rec.Waiting = ""
 	timeout := q.timeout
+	try := tryInfo{n: p.job.retries, limit: q.retryLimit}
 	started := *rec
 	base, stop := context.WithCancelCause(q.ctx)
 	q.active[key] = activeJob{job: p.job, cancel: stop}
@@ -402,12 +476,18 @@ func (q *Queue) runKey(key string) {
 		q.OnStart(started)
 	}
 
-	ctx, cancel := context.WithTimeout(base, timeout)
+	ctx, cancel := context.WithTimeout(context.WithValue(base, tryKey{}, try), timeout)
 	var rep Report
 	err := safeRun(ctx, p.job, &rep)
 	sup := SupersededBy(ctx)
+	retry := sup == nil && WillRetry(ctx, err)
 	cancel()
 	stop(nil)
+
+	if retry {
+		q.retry(key, p.job, rec, err, try)
+		return
+	}
 
 	q.mu.Lock()
 	delete(q.active, key)
@@ -422,10 +502,16 @@ func (q *Queue) runKey(key string) {
 	case err != nil:
 		rec.State = Failed
 		rec.Error = err.Error()
+		if te := executor.Transient(err); te != nil && try.n > 0 {
+			rec.Error = fmt.Sprintf("%s: gave up after %d tries: %s", te.Reason, try.n+1, err)
+		}
 	case rep.Skipped:
 		rec.State = Skipped
 	default:
 		rec.State = Done
+		if try.n > 0 && rec.Note == "" {
+			rec.Note = fmt.Sprintf("ran on try %d (%s)", try.n+1, rec.lastWait)
+		}
 		q.lastDone[key] = rec.Started
 		if len(q.lastDone) > 10000 { // forget old ones
 			for k, t := range q.lastDone {
@@ -454,6 +540,62 @@ func (q *Queue) runKey(key string) {
 	} else {
 		q.logger.Info("job done", "job", p.job.Label, "duration", dur, "state", rec.State)
 	}
+}
+
+// retry puts a job that could not start for a transient reason back to
+// wait (issue #189). A job of the same key that arrived meanwhile takes
+// its place, with the tries already made.
+func (q *Queue) retry(key string, j *Job, rec *Record, err error, try tryInfo) {
+	te := executor.Transient(err)
+	j.retries = try.n + 1
+	wait := q.retryWait(j.retries)
+	var dropped string
+	q.mu.Lock()
+	delete(q.active, key)
+	delete(q.running, key)
+	readyAt := time.Now().Add(wait)
+	waiting := fmt.Sprintf("%s, try %d of %d", te.Reason, j.retries+1, try.limit+1)
+	if newer, ok := q.pending[key]; ok {
+		if newer.job.Merge != nil {
+			newer.job.Merge(j)
+		}
+		newer.job.retries = j.retries
+		newer.retry = true
+		newer.readyAt = later(newer.readyAt, readyAt)
+		newer.rec.ReadyAt = newer.readyAt
+		newer.rec.Merged++
+		newer.rec.Retries, newer.rec.Waiting, newer.rec.lastWait = j.retries, waiting, te.Reason
+		rec = newer.rec
+		if j.Durable != newer.job.Durable {
+			dropped = j.Durable
+		}
+		q.schedule(key, time.Until(newer.readyAt))
+	} else {
+		rec.State = Pending
+		rec.Started = time.Time{}
+		rec.ReadyAt = readyAt
+		rec.Retries, rec.Waiting, rec.lastWait = j.retries, waiting, te.Reason
+		q.pending[key] = &pending{job: j, readyAt: readyAt, rec: rec, retry: true}
+		q.schedule(key, wait)
+	}
+	waited := *rec
+	q.mu.Unlock()
+
+	if dropped != "" && q.OnDrop != nil {
+		q.OnDrop(dropped)
+	}
+	if q.OnRetry != nil {
+		q.OnRetry(waited)
+	}
+	q.logger.Warn("job could not start; trying again later", "job", j.Label, "reason", te.Reason,
+		"try", j.retries, "limit", try.limit+1, "wait", wait.Round(time.Second), "error", err)
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 func safeRun(ctx context.Context, j *Job, rep *Report) (err error) {

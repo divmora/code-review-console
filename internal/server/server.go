@@ -191,7 +191,7 @@ func New(cfg *config.Config, exec executor.Executor, logger *slog.Logger, deps D
 	s.initMetrics()
 	s.queue.OnFinish = s.onFinish
 	s.owner = uuid.NewString()
-	s.queue.OnStart, s.queue.OnDrop = s.savedStarted, s.savedDone
+	s.queue.OnStart, s.queue.OnDrop, s.queue.OnRetry = s.savedStarted, s.savedDone, s.savedWaits
 	if s.store != nil {
 		s.loadHistory()
 		s.hooks = newHookWriter(s.store, func() time.Duration { return s.settings.Runtime(context.Background()).WebhookRetention() }, logger)
