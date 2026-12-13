@@ -143,7 +143,8 @@ reviewJobs:
   automountServiceAccountToken: false
   # A NetworkPolicy for review pods: DNS, plus HTTPS to public addresses only
   # (no metadata endpoint, no private ranges). Add a private GitLab or LLM
-  # gateway under extraEgress.
+  # gateway under extraEgress. Review pods reach the code host's API and, for
+  # the PR head checkout (cross-file context), its git server over HTTPS.
   networkPolicy:
     enabled: false
     dnsSelector:
@@ -201,8 +202,9 @@ securityContext:
   allowPrivilegeEscalation: false
   capabilities:
     drop: ["ALL"]
-# Size of the /tmp and home emptyDirs (the local executor runs reviews there).
-tmpSizeLimit: 1Gi
+# Size of the /tmp and home emptyDirs (the local executor runs reviews there,
+# each in a fetch of the PR head of up to 256 MiB: allow that per worker).
+tmpSizeLimit: 2Gi
 nodeSelector: {}
 tolerations: []
 affinity: {}

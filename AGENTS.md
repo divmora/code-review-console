@@ -41,6 +41,8 @@ code-review-bot is `pkg/vcs` (webhook-side API calls). Per job:
 - stdout = JSON result (`executor.ParseOutput`), stderr = logs; Kubernetes uses
   `CODEREVIEW_RESULT_MARKER` because pod logs merge both streams;
 - exit code 0 = success.
+- reviews run in a fetch of the PR head (`executor.Checkout`, `checkout.sh`, run by every executor
+  first; best effort, never fails the job) for the CLI's cross-file context.
 - `console check-config` runs kind `validate` (`codereview config validate --format json`),
   which rejects unknown keys: teach the console a new engine key only after the bot supports it.
 Changing this contract means changing the bot's CLI too; keep them in step.

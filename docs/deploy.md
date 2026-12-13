@@ -57,9 +57,8 @@ The console runs the `codereview` CLI for every review, so the two must agree on
     (Models → **Output tokens on retry**). A review's details list the cut-off answers (`truncated`)
     and every model call with its stop reason (`llm_calls`).
   - cross-file context (`review.cross_file`, Settings → Review engine): call sites and definitions from
-    other files, found with `git grep` in a checkout of the pull request. Review jobs run without a
-    checkout, so for now a review's details say "no git checkout in the working directory" and reviews
-    are as before.
+    other files, found with `git grep` in a checkout of the pull request. Review jobs fetch the pull
+    request's head commit first; see [Checkout for cross-file context](#checkout-for-cross-file-context).
 
   The admin panel refuses `max_tokens_cap` and cross-file settings while the Executor runs an older release.
 - **v0.6.1 or later is recommended.** 0.6.0 brought security fixes (see the
@@ -430,6 +429,34 @@ only needs your own CAs. No extra RBAC is needed: the kubelet mounts the volume,
 
 Point the Deployment's liveness and readiness probes at `GET /healthz` on the server port.
 
+### Checkout for cross-file context
+
+Before a review, every executor fetches the pull request's head commit (code-review-bot 0.10.0 or
+later, unless Settings → Review engine turns cross-file context off), so the CLI can look up call
+sites and definitions in other files with `git grep`:
+
+- **what**: `git fetch --depth 1` of the PR's head ref (`refs/pull/<n>/head` on GitHub,
+  `refs/merge-requests/<n>/head` on GitLab, both also for PRs from forks; the source branch on
+  Bitbucket, so a Bitbucket PR from a fork has no checkout). Only git objects are written, no files:
+  nothing in the pull request (a `codereview.yaml`, hooks) takes effect.
+- **how**: over HTTPS to the repository's web host (`github.com` or your GitHub Enterprise host, your
+  GitLab instance URL, `bitbucket.org`) with the job's own code host token, sent as an Authorization
+  header to that host only (no redirects). Proxy (`HTTPS_PROXY`, `NO_PROXY`) and CA settings
+  (`SSL_CERT_FILE`, the Kubernetes CA bundle) and a GitLab host's skip TLS verification apply.
+- **where**: the local executor in a temporary directory (removed after the job), Docker in the
+  container's `/tmp/src`, Kubernetes in a `checkout` init container (same image, resources and
+  hardening, given only the checkout's variables, not the model keys) into the pod's `/tmp/src`.
+- **limits**: it stops after 2 minutes, or once it takes more than 256 MiB with the local and Docker
+  executors, 512 MiB on Kubernetes (at most half of `tmp_size_limit`, so the pod is not evicted; raise
+  it for large repositories). The local executor keeps a checkout per running review in the console's
+  `/tmp`: size that for the queue's workers (the Helm chart's `tmpSizeLimit`). Docker's `/tmp` is a
+  tmpfs, so a checkout counts towards the container's memory limit.
+
+A fetch that fails or stops never fails the review: it runs without a checkout, as before, and its
+details say "no git checkout in the working directory". The local executor logs why; with Docker it is
+in the job's logs (`checkout: ...` lines); on Kubernetes in the `checkout` container's log (kept until
+the Job's TTL).
+
 ### Review pods' network access
 
 Review pods hold the code host token (in the job's Secret) and the model credentials, and they read
@@ -441,6 +468,8 @@ A review pod needs, over HTTPS (443):
 
 - the **code host API** (`gitlab.com` or your GitLab, `api.github.com` or your GitHub Enterprise,
   `api.bitbucket.org`);
+- the **code host's git server** for the [checkout](#checkout-for-cross-file-context) (`github.com`
+  or your GitHub Enterprise host, your GitLab, `bitbucket.org`);
 - the **model endpoint**: Bedrock (`bedrock-runtime.<region>.amazonaws.com`), Anthropic, OpenAI,
   Gemini, your LLM gateway…;
 - for IRSA or Workload Identity, the token exchange (`sts.<region>.amazonaws.com`,
@@ -501,7 +530,7 @@ spec:
         - ports: [{ port: "53", protocol: ANY }]
           rules: { dns: [{ matchPattern: "*" }] }
     - toFQDNs:
-        - matchName: gitlab.example.com
+        - matchName: gitlab.example.com   # API and git; on GitHub both api.github.com and github.com
         - matchName: bedrock-runtime.us-east-1.amazonaws.com
         - matchName: sts.us-east-1.amazonaws.com
       toPorts:

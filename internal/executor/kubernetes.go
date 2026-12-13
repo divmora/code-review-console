@@ -245,6 +245,12 @@ func (k *Kubernetes) Run(ctx context.Context, t Task) (*Result, error) {
 	_, _ = rand.Read(mb)
 	marker := "@@CODEREVIEW-RESULT-" + hex.EncodeToString(mb) + "@@"
 	env["CODEREVIEW_RESULT_MARKER"] = marker
+	checkout := wantCheckout(t)
+	if checkout {
+		for key, v := range checkoutEnv(t.Checkout, checkoutDir, k.checkoutMaxKB()) {
+			env[key] = v
+		}
+	}
 
 	name := jobName(t.ID)
 	ns := k.cfg.Namespace
@@ -272,6 +278,9 @@ func (k *Kubernetes) Run(ctx context.Context, t Task) (*Result, error) {
 	defer cleanupSecret()
 
 	job := k.jobSpec(name, ns, labels, args, ctx)
+	if checkout {
+		addCheckout(job, env)
+	}
 	jobs := k.cs.BatchV1().Jobs(ns)
 	created, err := jobs.Create(ctx, job, metav1.CreateOptions{})
 	if err != nil {
@@ -436,6 +445,54 @@ func (k *Kubernetes) jobSpec(name, ns string, labels map[string]string, args []s
 	}
 }
 
+// checkoutMaxKB is the checkout's size limit: KubeCheckoutMaxKB, or half of
+// the pod's /tmp limit when that is lower (past the limit the kubelet
+// evicts the pod).
+func (k *Kubernetes) checkoutMaxKB() int64 {
+	max := int64(KubeCheckoutMaxKB)
+	if q, ok := storageQuantity(k.cfg.TmpSizeLimit, DefaultTmpSizeLimit); ok {
+		if half := q.Value() / 2048; half < max {
+			max = half
+		}
+	}
+	return max
+}
+
+// checkoutInitEnv are the job Secret's keys the checkout init container
+// gets: what checkout.sh reads and the proxy settings, not the model keys.
+var checkoutInitEnv = []string{
+	"CODEREVIEW_CHECKOUT_DIR", "CODEREVIEW_CHECKOUT_URL", "CODEREVIEW_CHECKOUT_REFS", "CODEREVIEW_CHECKOUT_AUTH",
+	"CODEREVIEW_CHECKOUT_INSECURE", "CODEREVIEW_CHECKOUT_MAX_KB", "CODEREVIEW_CHECKOUT_TIMEOUT",
+	"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "SSL_CERT_FILE",
+}
+
+// addCheckout adds an init container that fetches the PR head into
+// /tmp/src (checkout.sh, same image, same limits), and runs the CLI there.
+func addCheckout(job *batchv1.Job, env map[string]string) {
+	pod := &job.Spec.Template.Spec
+	main := &pod.Containers[0]
+	init := corev1.Container{
+		Name:            "checkout",
+		Image:           main.Image,
+		ImagePullPolicy: main.ImagePullPolicy,
+		Command:         []string{"/bin/sh", "-c", checkoutScript},
+		Env:             append([]corev1.EnvVar{}, main.Env...), // SSL_CERT_DIR for a CA bundle
+		Resources:       main.Resources,
+		SecurityContext: main.SecurityContext,
+		VolumeMounts:    main.VolumeMounts,
+	}
+	secret := main.EnvFrom[0].SecretRef.Name
+	for _, key := range checkoutInitEnv {
+		if _, ok := env[key]; ok {
+			init.Env = append(init.Env, corev1.EnvVar{Name: key, ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: secret}, Key: key},
+			}})
+		}
+	}
+	pod.InitContainers = []corev1.Container{init}
+	main.WorkingDir = checkoutDir
+}
+
 // wait polls until the job finishes. It returns whether it succeeded.
 func (k *Kubernetes) wait(ctx context.Context, name string) (bool, error) {
 	jobs := k.cs.BatchV1().Jobs(k.cfg.Namespace)
@@ -482,7 +539,8 @@ func (k *Kubernetes) checkPodStuck(ctx context.Context, name string) error {
 	if len(pods.Items) == 0 {
 		return k.checkCreateFailed(ctx, name)
 	}
-	for _, cs := range pods.Items[0].Status.ContainerStatuses {
+	p := pods.Items[0].Status
+	for _, cs := range append(append([]corev1.ContainerStatus{}, p.InitContainerStatuses...), p.ContainerStatuses...) {
 		if w := cs.State.Waiting; w != nil {
 			switch w.Reason {
 			case "ErrImagePull", "ImagePullBackOff":

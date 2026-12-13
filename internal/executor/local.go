@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -66,15 +68,29 @@ func (l *Local) Run(ctx context.Context, t Task) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, l.Binary, args...)
 	// A clean environment: only what the job needs, never the console's
 	// own secrets (database URL, OIDC secret, GitHub App key).
-	cmd.Env = baseEnv()
+	pass := baseEnv()
 	for _, n := range l.Pass {
 		if v, ok := os.LookupEnv(n); ok {
-			cmd.Env = append(cmd.Env, n+"="+v)
+			pass = append(pass, n+"="+v)
 		}
 	}
+	dir := os.TempDir()
+	if wantCheckout(t) {
+		work, err := os.MkdirTemp("", "codereview-")
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = os.RemoveAll(work) }()
+		dir = filepath.Join(work, "src")
+		l.checkout(ctx, t.Checkout, dir, pass)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	cmd := exec.CommandContext(ctx, l.Binary, args...)
+	cmd.Env = pass
 	keys := make([]string, 0, len(env))
 	for k := range env {
 		keys = append(keys, k)
@@ -83,7 +99,7 @@ func (l *Local) Run(ctx context.Context, t Task) (*Result, error) {
 	for _, k := range keys {
 		cmd.Env = append(cmd.Env, k+"="+env[k])
 	}
-	cmd.Dir = os.TempDir()
+	cmd.Dir = dir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// On cancel, stop the whole process group gracefully, then kill.
 	cmd.Cancel = func() error {
@@ -115,6 +131,39 @@ func (l *Local) Run(ctx context.Context, t Task) (*Result, error) {
 	}
 	res.Logs = logs
 	return res, nil
+}
+
+// checkout runs checkout.sh into dir. It never fails the job: its log
+// lines go to the console's log, and a failed fetch leaves dir empty.
+func (l *Local) checkout(ctx context.Context, c *Checkout, dir string, pass []string) {
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", checkoutScript)
+	cmd.Env = append([]string{}, pass...)
+	env := checkoutEnv(c, dir, CheckoutMaxKB)
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		cmd.Env = append(cmd.Env, k+"="+env[k])
+	}
+	cmd.Dir = filepath.Dir(dir)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = time.Second
+	var logs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &logs, &logs
+	if err := cmd.Run(); err != nil && ctx.Err() == nil {
+		slog.Warn("local executor: checkout failed; reviewing without one", "error", err, "logs", strings.TrimSpace(logs.String()))
+	} else if s := strings.TrimSpace(logs.String()); s != "" {
+		slog.Debug("local executor: checkout", "logs", s)
+	}
+	_ = os.MkdirAll(dir, 0o700) // the CLI runs there either way
 }
 
 // baseEnv is the minimal environment a CLI process needs.
