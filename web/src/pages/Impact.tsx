@@ -21,7 +21,100 @@ type Impact = {
   scored: number; quality_sum: number; security_sum: number; maintainability_sum: number;
   trend: ImpactPoint[]; top_by_reviews: Count[]; top_by_findings: Count[];
   by_label?: { label: string; prs: number }[];
+  outcomes?: Outcomes;
 };
+
+// Finding outcomes (issue #179): what became of posted findings whose
+// merge requests closed in the period.
+type OutcomeCounts = {
+  fixed: number; resolved: number; disputed: number; ignored: number; abandoned: number; unknown: number;
+  discussed: number; thumbs_up: number; thumbs_down: number;
+};
+type OutcomeGroup = OutcomeCounts & { name: string };
+type Outcomes = OutcomeCounts & {
+  by_model: OutcomeGroup[]; by_profile: OutcomeGroup[]; by_repo: OutcomeGroup[]; by_severity: OutcomeGroup[]; by_category: OutcomeGroup[];
+  trend: (OutcomeCounts & { bucket: string })[];
+};
+
+const outcomeKinds: [keyof OutcomeCounts, string, string][] = [
+  ["fixed", "Fixed", "--st-done"],
+  ["resolved", "Resolved", "--st-skip"],
+  ["disputed", "Disputed", "--st-fail"],
+  ["ignored", "Ignored", "--warning"],
+];
+const outcomeGroupings: [string, string][] = [
+  ["by_model", "Model"],
+  ["by_profile", "Profile"],
+  ["by_repo", "Repository"],
+  ["by_severity", "Severity"],
+  ["by_category", "Category"],
+];
+
+const rated = (c: OutcomeCounts) => c.fixed + c.resolved + c.disputed + c.ignored;
+const pct = (n: number, of: number) => (of ? Math.round((100 * n) / of) + "%" : "–");
+
+function OutcomeSection({ d, o }: { d: Impact; o: Outcomes }) {
+  const [by, setBy] = useState("by_model");
+  const groups = ((o as any)[by] as OutcomeGroup[]) ?? [];
+  const pts = fillBuckets({ granularity: d.granularity, from: d.from, to: d.to, today_tokens: 0, daily_token_budget: 0,
+    points: o.trend.map((p) => ({ ...p, reviews: 0 } as unknown as Point)) }) as Point[];
+  const shown = d.range === "all" ? pts.slice(Math.max(0, pts.findIndex((p: any) => rated(p) > 0))) : pts;
+  return (
+    <Section title="What happened to findings" description="Findings posted inline, by what became of them when their merge request closed: fixed (the commented lines changed), resolved without a change, disputed with a 👎, or merged with the thread open.">
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid content-start gap-3">
+          <Bars rows={outcomeKinds.map(([k, label, c]) => [label, o[k], c] as [string, number, string])} />
+          <Sub>
+            {fmtNum(o.discussed)} discussed (a human replied) · {fmtNum(o.thumbs_up)} 👍 · {fmtNum(o.thumbs_down)} 👎
+            {o.abandoned + o.unknown > 0 && <> · not rated: {fmtNum(o.abandoned)} on merge requests closed unmerged, {fmtNum(o.unknown)} where a change can't be told</>}
+          </Sub>
+        </div>
+        <div className="grid content-start gap-3">
+          <Legend items={outcomeKinds} />
+          <JobsChart points={shown} granularity={d.granularity} series={outcomeKinds as Series} label={`Finding outcomes per ${d.granularity}, by when merge requests closed`} />
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="text-sm text-muted-foreground">Acceptance by</span>
+        <NativeSelect className="w-auto" aria-label="Group outcomes by" value={by} onChange={(e) => setBy(e.target.value)}>
+          {outcomeGroupings.map(([v, label]) => (
+            <option key={v} value={v}>
+              {label}
+            </option>
+          ))}
+        </NativeSelect>
+      </div>
+      {!groups.length ? (
+        <Sub>Nothing in this period.</Sub>
+      ) : (
+        <Panel>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-4">{outcomeGroupings.find(([v]) => v === by)?.[1]}</TableHead>
+                <TableHead className="text-right">Rated</TableHead>
+                <TableHead className="text-right">Accepted</TableHead>
+                <TableHead className="text-right">Dismissed</TableHead>
+                <TableHead className="pr-4 text-right">Discussed</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {groups.map((g) => (
+                <TableRow key={g.name}>
+                  <TableCell className="pl-4 font-medium">{g.name}</TableCell>
+                  <TableCell className="text-right tabular-nums">{fmtNum(rated(g))}</TableCell>
+                  <TableCell className="text-right tabular-nums">{pct(g.fixed, rated(g))}</TableCell>
+                  <TableCell className="text-right tabular-nums">{pct(g.resolved + g.disputed, rated(g))}</TableCell>
+                  <TableCell className="pr-4 text-right tabular-nums">{fmtNum(g.discussed)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Panel>
+      )}
+    </Section>
+  );
+}
 
 const severities: [string, string, string][] = [
   ["critical", "Critical", "--st-fail"],
@@ -238,14 +331,15 @@ export default function ImpactPage() {
             <Tile value={fmtNum(d.findings)} label="Findings raised" sub={sevSplit || "once per merge request"} to={d.findings ? reviewsLink(d, { severity: "any" }) : undefined} />
             <Tile value={fmtNum(d.security_findings)} label="Security findings raised" sub="in review, once per merge request" to={d.security_findings ? reviewsLink(d, { category: "security" }) : undefined} />
             <Tile value={d.first_reviews ? fmtDur(d.median_first_review_ms) : "–"} label="Median time to first review" sub={d.first_reviews ? "from the webhook, " + fmtNum(d.first_reviews) + " merge requests" : undefined} />
-            <Tile value={fmtNum(d.active_repos)} label="Active repositories" />
-            <Tile value={fmtNum(d.comments)} label="Comments posted" />
+            <Tile value={fmtNum(d.active_repos)} label="Active repositories" sub={fmtNum(d.comments) + " comments posted"} />
+            <Tile value={d.outcomes && rated(d.outcomes) ? pct(d.outcomes.fixed, rated(d.outcomes)) : "–"} label="Acceptance rate"
+              sub={d.outcomes && rated(d.outcomes) ? `${fmtNum(d.outcomes.fixed)} of ${fmtNum(rated(d.outcomes))} findings fixed · ${pct(d.outcomes.resolved + d.outcomes.disputed, rated(d.outcomes))} dismissed` : "of findings on merge requests closed in this period"} />
             <Tile value={d.scored ? scoreKinds.map(([k]) => Math.round((scoreAvg as any)[k] || 0)).join(" / ") : "–"} label="Avg scores (Q / S / M)" sub={d.scored ? fmtNum(d.scored) + " scored reviews" : undefined} />
             <Tile value={fmtNum(d.approvals || 0)} label="Approvals by the bot" sub="merge requests approved on the code host" to={d.approvals ? reviewsLink(d, { approval: "approved" }) : undefined} />
           </div>
 
           {!licensed ? (
-            <Locked feature="metrics">Longer periods, trends, breakdowns by repository and category, and the CSV/JSON export are part of the licensed console. The numbers above cover the last 30 days.</Locked>
+            <Locked feature="metrics">Longer periods, trends, breakdowns by repository and category, acceptance by model and profile, and the CSV/JSON export are part of the licensed console. The numbers above cover the last 30 days.</Locked>
           ) : (
             <>
               <Section title="Reviews and findings" description={`Review runs, and findings per ${d.granularity} when first raised on their merge request.`}>
@@ -275,13 +369,14 @@ export default function ImpactPage() {
                   <RepoTable rows={d.top_by_findings} unit="Findings" link={(r) => reviewsLink(d, { host: r.host || "", repo: r.repo || "", severity: "any" })} />
                 </Section>
               </div>
+              {d.outcomes && <OutcomeSection d={d} o={d.outcomes} />}
             </>
           )}
         </>
       )}
       <Note>
         Read from this console's own database; nothing leaves the installation. Findings are what reviews reported (questions aren't counted), each counted once per merge request: a review run after a push that reports a finding again doesn't count it again. Time to first review runs from the webhook to the first review's comments, including the wait after a push.
-        Findings acted on (fixed or resolved versus dismissed) needs signals from the code host and isn't tracked yet. Periods are whole UTC days or months; reviews stored before this version are counted from their saved results.
+        Acceptance is the share of rated findings that were fixed; dismissed ones were resolved without a change or got more 👎 than 👍. They are read from the code host when a merge request closes (Bitbucket has no reactions), and findings on merge requests closed unmerged aren't rated. Periods are whole UTC days or months; reviews stored before this version are counted from their saved results.
       </Note>
     </section>
   );

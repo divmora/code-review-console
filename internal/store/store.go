@@ -631,6 +631,11 @@ type Store interface {
 	// Impact summarises what the console did in a period, from rollups
 	// (see impact.go).
 	Impact(ctx context.Context, f ImpactFilter) (*Impact, error)
+	// PRFindings lists the findings counted for a merge request.
+	PRFindings(ctx context.Context, platform, host, repo string, number int) ([]PostedFinding, error)
+	// RecordOutcomes saves what became of a closed merge request's
+	// findings (issue #179).
+	RecordOutcomes(ctx context.Context, os []FindingOutcome) error
 	// Insights are a dashboard's trend, latest scores and lowest-scoring
 	// merge requests over a period, for its repositories only.
 	Insights(ctx context.Context, f InsightsFilter) (*Insights, error)
@@ -1056,6 +1061,8 @@ var migrations = []string{
 	labelsSQL,
 	// 27: findings counted once per merge request (issue #187).
 	uniqueFindingsSQL,
+	// 28: finding outcomes (issue #179).
+	outcomesSQL,
 }
 
 // approvalSQL adds jobs.approval and job_metrics.approvals, filled in

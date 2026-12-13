@@ -163,6 +163,7 @@ func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
 		a := p.ObjectAttributes
 		ref := vcs.Ref{Platform: vcs.GitLab, Host: host, Repo: p.Project.PathWithNamespace, Number: a.IID}
 		if a.Action == "close" || a.Action == "merge" {
+			s.settleOutcomes(r.Context(), tgt, ref)
 			if s.queue.Cancel("review:"+ref.String(), "merge request "+a.State+" before the review started") {
 				ignored(w, "merge request "+a.State+"; cancelled its waiting review")
 				return

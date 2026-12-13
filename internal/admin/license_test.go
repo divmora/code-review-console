@@ -64,7 +64,7 @@ func TestLicenseGates(t *testing.T) {
 		t.Fatal(err)
 	}
 	if code, b := e.do(t, "GET", "/admin/api/impact", "", nil); code != 200 || !bytes.Contains(b, []byte(`"licensed":false`)) ||
-		!bytes.Contains(b, []byte(`"review_runs":1`)) || !bytes.Contains(b, []byte(`"by_category":[]`)) || !bytes.Contains(b, []byte(`"trend":[]`)) {
+		!bytes.Contains(b, []byte(`"review_runs":1`)) || !bytes.Contains(b, []byte(`"by_category":[]`)) || !bytes.Contains(b, []byte(`"trend":[]`)) || !bytes.Contains(b, []byte(`"by_model":[]`)) {
 		t.Errorf("free core: impact headline: %d %s", code, b)
 	}
 	// One host per platform is free; a second, or a custom bot name, is not.

@@ -79,6 +79,9 @@ func (a *Admin) impact(w http.ResponseWriter, r *http.Request) (impactView, bool
 	}
 	if !licensed { // the headline numbers only
 		im.Trend, im.ByCategory, im.TopByReviews, im.TopByFindings = []store.ImpactPoint{}, []store.FindingCount{}, []store.RepoCount{}, []store.RepoCount{}
+		counts := im.Outcomes.OutcomeCounts
+		im.Outcomes = store.EmptyOutcomes()
+		im.Outcomes.OutcomeCounts = counts
 	}
 	return impactView{Range: rng, From: from, To: to, Through: to.AddDate(0, 0, -1).Format(time.DateOnly), Granularity: gran, Licensed: licensed, Impact: *im}, true
 }
@@ -150,6 +153,38 @@ func (a *Admin) apiImpactExport(w http.ResponseWriter, r *http.Request, s *store
 	}
 	for _, rc := range v.TopByFindings {
 		row("top_by_findings", csvSafe(rc.Platform+":"+rc.Host+"/"+rc.Repo), n(rc.Count))
+	}
+	// Finding outcomes (issue #179): counts, then rates per breakdown.
+	o := v.Outcomes
+	for _, x := range []struct {
+		name string
+		n    int
+	}{{"fixed", o.Fixed}, {"resolved", o.Resolved}, {"disputed", o.Disputed}, {"ignored", o.Ignored}, {"abandoned", o.Abandoned},
+		{"unknown", o.Unknown}, {"discussed", o.Discussed}, {"thumbs_up", o.ThumbsUp}, {"thumbs_down", o.ThumbsDown}} {
+		row("outcomes", x.name, n(x.n))
+	}
+	rate := func(f float64, rated int) string {
+		if rated == 0 {
+			return ""
+		}
+		return strconv.FormatFloat(f, 'f', 3, 64)
+	}
+	row("outcomes", "acceptance_rate", rate(o.AcceptanceRate(), o.Rated()))
+	row("outcomes", "dismissal_rate", rate(o.DismissalRate(), o.Rated()))
+	for _, g := range []struct {
+		by     string
+		groups []store.OutcomeGroup
+	}{{"model", o.ByModel}, {"profile", o.ByProfile}, {"repository", o.ByRepo}, {"severity", o.BySeverity}, {"category", o.ByCategory}} {
+		for _, x := range g.groups {
+			row("outcomes_by_"+g.by+"_rated", csvSafe(x.Name), n(x.Rated()))
+			row("acceptance_rate_by_"+g.by, csvSafe(x.Name), rate(x.AcceptanceRate(), x.Rated()))
+			row("dismissal_rate_by_"+g.by, csvSafe(x.Name), rate(x.DismissalRate(), x.Rated()))
+		}
+	}
+	for _, p := range o.Trend {
+		row("trend_outcomes_rated", p.Bucket.Format(time.RFC3339), n(p.Rated()))
+		row("trend_acceptance_rate", p.Bucket.Format(time.RFC3339), rate(p.AcceptanceRate(), p.Rated()))
+		row("trend_dismissal_rate", p.Bucket.Format(time.RFC3339), rate(p.DismissalRate(), p.Rated()))
 	}
 	for _, p := range v.Trend {
 		total := 0

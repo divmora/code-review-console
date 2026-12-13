@@ -1506,3 +1506,66 @@ func TestLabelJobs(t *testing.T) {
 		t.Errorf("by label: %+v", im.ByLabel)
 	}
 }
+
+func TestOutcomes(t *testing.T) {
+	p := openTest(t)
+	ctx := context.Background()
+	at := time.Date(2044, 3, 4, 12, 0, 0, 0, time.UTC) // a period no other test uses
+	res := json.RawMessage(`{"profile":"chill","findings":[{"severity":"major","category":"bug","fingerprint":"o1","title":"A"},
+		{"severity":"Minor","category":"Style","fingerprint":"o2","title":"B"},{"kind":"question","fingerprint":"q","title":"Q"}]}`)
+	if _, err := p.InsertJob(ctx, Job{Kind: "review", Platform: "github", Host: "out.example", Repo: "Team/App", Number: 9, State: "done",
+		Enqueued: at, Started: at, Finished: at, Model: "anthropic:claude", Result: res}); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := p.PRFindings(ctx, "github", "out.example", "team/app", 9)
+	if err != nil || len(fs) != 2 {
+		t.Fatalf("pr findings = %+v, %v", fs, err)
+	}
+	if f := fs[0]; f.Key != "o1" || f.Severity != "major" || f.Category != "bug" || f.Model != "anthropic:claude" || f.Profile != "chill" {
+		t.Errorf("first finding = %+v", f)
+	}
+	rec := func(outcome1, outcome2 string, closed time.Time) {
+		t.Helper()
+		if err := p.RecordOutcomes(ctx, []FindingOutcome{
+			{Platform: "github", Host: "out.example", Repo: "Team/App", Number: 9, PostedFinding: fs[0], Outcome: outcome1, Replies: 2, ThumbsUp: 1, Closed: closed},
+			{Platform: "github", Host: "out.example", Repo: "Team/App", Number: 9, PostedFinding: fs[1], Outcome: outcome2, ThumbsDown: 1, Closed: closed},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec(OutcomeIgnored, OutcomeIgnored, at)
+	rec(OutcomeFixed, OutcomeDisputed, at.Add(time.Hour)) // closed again after a reopen: replaces
+	im, err := p.Impact(ctx, ImpactFilter{From: time.Date(2044, 3, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2044, 4, 1, 0, 0, 0, 0, time.UTC), Granularity: Daily})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := im.Outcomes
+	if o.Fixed != 1 || o.Disputed != 1 || o.Ignored != 0 || o.Discussed != 1 || o.ThumbsUp != 1 || o.ThumbsDown != 1 || o.AcceptanceRate() != 0.5 {
+		t.Errorf("outcomes = %+v", o.OutcomeCounts)
+	}
+	if len(o.ByRepo) != 1 || o.ByRepo[0].Name != "github:out.example/team/app" || len(o.BySeverity) != 2 || len(o.ByProfile) != 1 || o.ByProfile[0].Name != "chill" {
+		t.Errorf("breakdowns = %+v", o)
+	}
+	if len(o.Trend) != 1 || !o.Trend[0].Bucket.Equal(time.Date(2044, 3, 4, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("trend = %+v", o.Trend)
+	}
+
+	// Migration 28 fills pr_findings' details from stored jobs. In a
+	// transaction that is rolled back.
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `DROP TABLE finding_outcomes; ALTER TABLE pr_findings DROP COLUMN severity, DROP COLUMN category, DROP COLUMN model, DROP COLUMN profile`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, outcomesSQL); err != nil {
+		t.Fatal(err)
+	}
+	var sev, cat, model, profile string
+	if err := tx.QueryRow(ctx, `SELECT severity, category, model, profile FROM pr_findings WHERE host = 'out.example' AND finding = 'o2'`).
+		Scan(&sev, &cat, &model, &profile); err != nil || sev != "minor" || cat != "style" || model != "anthropic:claude" || profile != "chill" {
+		t.Errorf("migrated details: %q %q %q %q %v", sev, cat, model, profile, err)
+	}
+}
