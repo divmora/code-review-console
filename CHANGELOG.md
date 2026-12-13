@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/divmora/code-review-console/compare/v0.18.0...v0.19.0) (2026-12-13)
+
+
+### Features
+
+* bundle code-review-bot 0.13.0 and show stale reviews as superseded ([#211](https://github.com/divmora/code-review-console/issues/211)) ([b4c8d24](https://github.com/divmora/code-review-console/commit/b4c8d24505275e1a559cde7cdad2af1570a09b70))
+
 ## [0.18.0](https://github.com/divmora/code-review-console/compare/v0.17.0...v0.18.0) (2026-12-13)
 
 
