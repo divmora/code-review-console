@@ -12,6 +12,7 @@ import (
 
 	"github.com/divmora/code-review-console/internal/config"
 	"github.com/divmora/code-review-console/internal/ee/license/licensetest"
+	"github.com/divmora/code-review-console/internal/executor"
 	"github.com/divmora/code-review-console/internal/hosts"
 	"github.com/divmora/code-review-console/internal/secrets"
 	"github.com/divmora/code-review-console/internal/store"
@@ -435,4 +436,49 @@ func TestQueueHoldsJobs(t *testing.T) {
 	held = false
 	mu.Unlock()
 	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return ran })
+}
+
+// TestRenewalRetries: calls a renewal doesn't wait for get the new token
+// after a 401 from the old one: a webhook-time GET is tried again at once,
+// a short job is handed back to the queue as transient. A 401 with no
+// renewal stays an error.
+func TestRenewalRetries(t *testing.T) {
+	fastRenewals(t)
+	gl := newFakeGitLab(t, "glpat-old", time.Now().AddDate(0, 0, 3))
+	st := storetest.New()
+	s, h := renewServer(t, st, gl, "glpat-old")
+	ctx := context.Background()
+	old := s.gitlabTarget(h, "grp/app") // built before the renewal: old token
+	var me struct {
+		Username string `json:"username"`
+	}
+	run := s.renewSafe("gitlab", h.Host, h.ID, "grp/app", func(ctx context.Context, _ *Report) error {
+		var v struct{}
+		return s.hostGETOnce(ctx, h, old, "", gl.srv.URL+"/api/v4/user", &v)
+	})
+
+	// No renewal yet: nothing to retry. Revoke the token by hand to get a 401.
+	gl.mu.Lock()
+	delete(gl.valid, "glpat-old")
+	gl.mu.Unlock()
+	if err := s.hostGET(ctx, h, old, gl.srv.URL+"/api/v4/user", &me); !unauthorized(err) {
+		t.Fatalf("hostGET without a renewal: %v", err)
+	}
+	if err := run(ctx, &Report{}); !unauthorized(err) || executor.Transient(err) != nil {
+		t.Fatalf("job without a renewal: %v", err)
+	}
+	gl.mu.Lock()
+	gl.valid["glpat-old"] = true
+	gl.mu.Unlock()
+
+	if err := s.renew(ctx, h, RenewAuto); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.hostGET(ctx, h, old, gl.srv.URL+"/api/v4/user", &me); err != nil || me.Username != "bot" {
+		t.Fatalf("hostGET after the renewal: %v %+v", err, me)
+	}
+	err := run(ctx, &Report{})
+	if te := executor.Transient(err); te == nil || te.Reason != reasonTokenRenewed || !unauthorized(err) {
+		t.Fatalf("job after the renewal: %v", err)
+	}
 }
