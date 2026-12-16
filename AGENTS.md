@@ -60,7 +60,9 @@ Changing this contract means changing the bot's CLI too; keep them in step.
   when the CLI never started (Job/Secret create refused by a quota or a 429/5xx API server, a pod
   refused by the quota, an image pull that may work later). The queue puts such a job back to wait
   with backoff (`Queue.retry`, saved copy via `WaitQueued`); Run uses `WillRetry` to post nothing
-  until the last try. Never mark an error transient once the review pod may have run.
+  until the last try. Never mark an error transient once the review pod may have run. One exception
+  (issue #214): jobs that run in-process and are safe to repeat (`remember`, finding outcomes) wrap
+  Run in `renewSafe`, which retries a 401 met while their GitLab token was renewed.
 - **Allowlist fails closed**: unknown repos are recorded as `inherit`; with no matching rule they
   are not reviewed, and store errors (repos or rules) mean "not reviewed". Precedence lives in
   `store.Resolve` only: repository mode, then the most specific rule, then the default.
