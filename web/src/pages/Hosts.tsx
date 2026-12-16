@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ago, fmtDate, fmtTokenTime } from "../format";
 import type { TokenExpiry } from "../types";
 import { fmtDateTime } from "../format";
-import { Check, Copy, KeyRound, Plug, Plus, Radio, Webhook } from "lucide-react";
+import { Check, Copy, KeyRound, Plug, Plus, Radio, RefreshCw, Webhook } from "lucide-react";
 import { APIError, del, get, post, put, qs } from "../api";
 import { Empty, errMsg, Field, FormGrid, LockNote, NativeSelect, Note, Panel, SidePanel, StateBadge, Sub, Toolbar, useConfirm, useFeature, useToast } from "../ui";
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +18,7 @@ import { FailureBadges, FailureList, type FailureGroup } from "../hosterr";
 
 type Host = {
   id: number; platform: "github" | "gitlab" | "bitbucket"; host: string; base_url: string; name: string; enabled: boolean;
-  settings: { app_id?: number; email?: string; require_signature?: boolean; skip_tls_verify?: boolean; bot_name?: string; reviewer?: string };
+  settings: { app_id?: number; email?: string; require_signature?: boolean; skip_tls_verify?: boolean; bot_name?: string; reviewer?: string; renew?: Renew };
   secrets: { token: boolean; app_private_key: boolean; api_token: boolean };
   webhooks: Hook[]; events: string[]; licensed: boolean; comment_warning?: string; token_expiry?: TokenExpiry; check?: HostCheck;
   // The handle @bot commands use, and where it comes from (host bot name,
@@ -28,17 +28,28 @@ type Host = {
   // Code host errors in the last week's reviews, by kind (issue #190).
   failures?: FailureGroup[];
   change?: TokenChange;
+  renewal?: Renewal;
 };
+
+// Renew is a GitLab token's automatic renewal (issue #214): some days
+// before its end date the console rotates it and saves the new one.
+type Renew = { auto?: boolean; days_before?: number; lifetime_days?: number };
+
+// Renewal is what the console knows about a token's renewal: why it
+// can't renew itself (blocker), a renewal running or failed for good
+// (the token may be revoked), the last success and the last error.
+type Renewal = { blocker?: string; state?: "renewing" | "failed"; renewed_at?: string; by?: string; error?: string; error_at?: string; from?: string };
 
 // Cred is a credential covering a group or pattern of a host instead of the
 // host's own token (issue #136).
 type Cred = {
   id: number; host_id: number; name: string; pattern: string; enabled: boolean;
-  settings: { bot_name?: string; reviewer?: string; email?: string };
+  settings: { bot_name?: string; reviewer?: string; email?: string; renew?: Renew };
   secrets: { token: boolean; api_token: boolean };
   token_expiry?: TokenExpiry; check?: HostCheck; mention?: string;
   updated_at: string; updated_by: string;
   change?: TokenChange;
+  renewal?: Renewal;
 };
 
 // TokenChange is what a save with a new token changed (issue #213).
@@ -377,9 +388,11 @@ function CredForm({ host, cred, onSaved, onCancel }: { host: Host; cred?: Cred; 
     name: cred?.name ?? "", pattern: cred?.pattern ?? "", token: "", email: cred?.settings.email ?? "", apiToken: "",
     bot: cred?.settings.bot_name ?? "", reviewer: cred?.settings.reviewer ?? "",
   });
+  const [renew, setRenew] = useState<Renew>(cred?.settings.renew ?? {});
   const set = (k: keyof typeof v) => (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value });
   const save = () => {
     const body: any = { name: v.name.trim(), pattern: v.pattern.trim(), enabled: cred ? cred.enabled : true, settings: { bot_name: v.bot.trim(), reviewer: v.reviewer.trim() } };
+    if (host.platform === "gitlab") body.settings.renew = renew;
     if (host.platform === "bitbucket") body.settings.email = v.email.trim();
     if (v.token.trim()) body.token = v.token.trim();
     if (v.apiToken.trim()) body.api_token = v.apiToken.trim();
@@ -422,6 +435,7 @@ function CredForm({ host, cred, onSaved, onCancel }: { host: Host; cred?: Cred; 
           <Input value={v.reviewer} placeholder={"default: " + (host.settings.reviewer || "the token's user")} onChange={set("reviewer")} />
         </Field>
       </FormGrid>
+      {host.platform === "gitlab" && <RenewFields value={renew} onChange={setRenew} blocker={cred?.renewal?.blocker} />}
       <SaveError err={err} />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={save}>
@@ -473,6 +487,7 @@ function CredRow({ host, cred, covers, managed, onChanged }: { host: Host; cred:
         <Button variant="ghost" size="sm" onClick={runTest}>
           <Plug /> Test
         </Button>
+        {managed && host.platform === "gitlab" && cred.secrets.token && <RenewNow path={`/admin/api/credentials/${cred.id}/renew`} name={label} r={cred.renewal} onDone={onChanged} />}
         {managed && (
           <>
             <Button variant="ghost" size="sm" onClick={() => setEditing(!editing)}>
@@ -499,6 +514,7 @@ function CredRow({ host, cred, covers, managed, onChanged }: { host: Host; cred:
             </div>
           )}
           <TokenExpiryNote e={cred.token_expiry} />
+          {cred.enabled && <RenewalNote r={cred.renewal} auto={!!cred.settings.renew?.auto} />}
         </div>
         <CheckResult t={test} />
       </div>
@@ -627,6 +643,7 @@ function HostForm({ host, onSaved, onCancel }: { host: Host | null; onSaved: (h:
     token: "", appID: st.app_id ? String(st.app_id) : "", appKey: "", email: st.email ?? "", apiToken: "",
     reqSig: !!st.require_signature, skipTLS: !!st.skip_tls_verify, bot: st.bot_name ?? "", reviewer: st.reviewer ?? "",
   });
+  const [renew, setRenew] = useState<Renew>(st.renew ?? {});
   // dropToken removes the host's own token: credentials by group cover its
   // repositories instead (issue #136).
   const [dropToken, setDropToken] = useState(false);
@@ -634,7 +651,7 @@ function HostForm({ host, onSaved, onCancel }: { host: Host | null; onSaved: (h:
   const save = () => {
     const body: any = { platform: plat, base_url: v.base.trim(), name: v.name.trim(), enabled: v.enabled, settings: { bot_name: v.bot.trim(), reviewer: v.reviewer.trim() } };
     if (plat === "github") body.settings.app_id = parseInt(v.appID || "0", 10);
-    if (plat === "gitlab") Object.assign(body.settings, { skip_tls_verify: v.skipTLS, require_signature: v.reqSig });
+    if (plat === "gitlab") Object.assign(body.settings, { skip_tls_verify: v.skipTLS, require_signature: v.reqSig, renew });
     if (plat === "bitbucket") body.settings.email = v.email.trim();
     if (v.token.trim()) body.token = v.token.trim();
     else if (dropToken) body.token = "";
@@ -698,6 +715,7 @@ function HostForm({ host, onSaved, onCancel }: { host: Host | null; onSaved: (h:
                   <option value="true">Skip verification (self-signed)</option>
                 </NativeSelect>
               </Field>
+              <RenewFields value={renew} onChange={setRenew} blocker={host?.renewal?.blocker} />
             </>
           )}
           {plat === "bitbucket" && (
@@ -843,6 +861,7 @@ export default function Hosts() {
                         )}
                       </div>
                       {h.enabled && <TokenExpiryNote e={h.token_expiry} />}
+                      {h.enabled && <RenewalNote r={h.renewal} auto={!!h.settings.renew?.auto} />}
                       <FailureBadges groups={h.failures} onOpen={() => setFails(h.id)} />
                     </TableCell>
                     <TableCell className="align-top whitespace-normal">
@@ -895,6 +914,7 @@ export default function Hosts() {
                         <Button variant="ghost" size="sm" onClick={() => test(h)}>
                           <Plug /> Test
                         </Button>
+                        {managed && h.platform === "gitlab" && h.secrets.token && <RenewNow path={`/admin/api/hosts/${h.id}/renew`} name={h.name} r={h.renewal} onDone={load} />}
                         {managed && (
                           <>
                             <Button variant="ghost" size="sm" onClick={() => setEditing(h.id)}>
@@ -944,6 +964,83 @@ export default function Hosts() {
         )}
       </SidePanel>
     </section>
+  );
+}
+
+// RenewFields edits a GitLab token's automatic renewal (issue #214).
+function RenewFields({ value, onChange, blocker }: { value: Renew; onChange: (r: Renew) => void; blocker?: string }) {
+  const num = (x: string) => (x.trim() === "" ? undefined : Math.max(0, parseInt(x, 10) || 0));
+  return (
+    <div className="grid gap-2 rounded-lg border p-3">
+      <label className="flex items-center gap-2 text-sm font-medium">
+        <Checkbox checked={!!value.auto} onCheckedChange={(x) => onChange({ ...value, auto: x === true })} />
+        Renew the token automatically
+      </label>
+      <Sub>
+        Before the token's end date the console asks GitLab for a new one (the token rotates itself, so it needs the <code>api</code> or <code>self_rotate</code> scope) and saves it. GitLab
+        revokes the old token at once, so new reviews wait while running ones finish. Every renewal is in the audit log.
+      </Sub>
+      {blocker && <Sub className="text-warning">{blocker}</Sub>}
+      {value.auto && (
+        <FormGrid className="lg:grid-cols-2">
+          <Field label="Days before the end date">
+            <Input type="number" min={1} max={90} value={value.days_before ?? ""} placeholder="14" onChange={(e) => onChange({ ...value, days_before: num(e.target.value) })} />
+          </Field>
+          <Field label="New token lasts (days)">
+            <Input type="number" min={1} max={3650} value={value.lifetime_days ?? ""} placeholder="as long as the current one" onChange={(e) => onChange({ ...value, lifetime_days: num(e.target.value) })} />
+          </Field>
+        </FormGrid>
+      )}
+    </div>
+  );
+}
+
+// RenewalNote says where a token's renewal stands: failed for good (the
+// token may be revoked), running, the last error, the last renewal, or
+// when automatic renewal starts.
+function RenewalNote({ r, auto }: { r?: Renewal; auto: boolean }) {
+  if (!r) return null;
+  if (r.state === "failed")
+    return (
+      <div className="mt-1 grid gap-0.5">
+        <div><StateBadge kind="off">Renewal failed: replace the token</StateBadge></div>
+        {r.error && <Sub className="max-w-md whitespace-normal text-destructive">{r.error}</Sub>}
+      </div>
+    );
+  if (r.state === "renewing") return <div className="mt-1"><StateBadge kind="idle">Renewing the token…</StateBadge></div>;
+  return (
+    <>
+      {r.error && <Sub className="max-w-md whitespace-normal text-destructive" title={r.error_at ? fmtDateTime(r.error_at) : undefined}>Last renewal failed: {r.error}</Sub>}
+      {r.renewed_at && <Sub title={fmtDateTime(r.renewed_at)}>Token renewed {ago(r.renewed_at)}{r.by ? " (" + r.by + ")" : ""}</Sub>}
+      {auto && !r.blocker && r.from && <Sub>Renews automatically from {fmtDate(r.from)}</Sub>}
+      {auto && r.blocker && <Sub className="max-w-md whitespace-normal text-warning">Automatic renewal is on, but {r.blocker}</Sub>}
+    </>
+  );
+}
+
+// RenewNow renews a GitLab token at once, also after a suspected leak.
+function RenewNow({ path, name, r, onDone }: { path: string; name: string; r?: Renewal; onDone: () => void }) {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const renew = async () => {
+    const ok = await confirm({
+      title: "Renew the token of " + name + "?",
+      description: "GitLab issues a new token and revokes this one at once. New reviews with it wait and running ones finish first, then the console saves the new token. Use it also after a suspected leak.",
+      action: "Renew now",
+    });
+    if (!ok) return;
+    post<{ message: string }>(path)
+      .then((res) => {
+        toast(res.message);
+        onDone();
+        window.setTimeout(onDone, 20000);
+      })
+      .catch((e) => toast(errMsg(e), true));
+  };
+  return (
+    <Button variant="ghost" size="sm" disabled={r?.state === "renewing" || !!r?.blocker} title={r?.blocker} onClick={renew}>
+      <RefreshCw /> Renew now
+    </Button>
   );
 }
 

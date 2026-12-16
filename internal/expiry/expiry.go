@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/divmora/code-review-console/internal/ee/license"
 	"github.com/divmora/code-review-console/internal/hosts"
+	"github.com/divmora/code-review-console/internal/store"
 )
 
 // Soon is how far ahead warnings start.
@@ -127,4 +130,91 @@ func inDays(n int) string {
 		return "tomorrow"
 	}
 	return fmt.Sprintf("in %d days", n)
+}
+
+// Renewals adds what the automatic renewals of the tokens (issue #214)
+// say to ws: why the last renewal failed, that a renewal runs, or that
+// one is planned. A renewal that may have revoked the token without
+// saving a new one is a warning of its own, whatever the end date. rs are
+// the stored renewals; one recorded for an earlier token (replaced by
+// hand since) is ignored.
+func Renewals(ws []Warning, reg *hosts.Registry, rs []store.TokenRenewal, now time.Time) []Warning {
+	if reg == nil || len(ws)+len(rs) == 0 {
+		return ws
+	}
+	tokens := map[string]hosts.Host{}
+	for _, h := range reg.Enabled(hosts.GitLab) {
+		tokens[hosts.TokenKey(h)] = h
+		for _, c := range reg.ActiveCredentials(h) {
+			hc := h.WithCredential(c)
+			hc.Name = c.Label(h)
+			tokens[hosts.TokenKey(hc)] = hc
+		}
+	}
+	byKey := map[string]store.TokenRenewal{}
+	for _, r := range rs {
+		if h, ok := tokens[r.Token]; ok && h.Token != "" && r.Fingerprint == hosts.Fingerprint(h.Token) {
+			byKey[r.Token] = r
+		}
+	}
+	warned := map[string]bool{}
+	for i, w := range ws {
+		if w.Kind != "host" {
+			continue
+		}
+		key := "host:" + strconv.FormatInt(w.HostID, 10)
+		if w.CredentialID != 0 {
+			key = "credential:" + strconv.FormatInt(w.CredentialID, 10)
+		}
+		h, ok := tokens[key]
+		if !ok {
+			continue
+		}
+		r, hasRow := byKey[key]
+		switch {
+		case hasRow && RenewalBroken(r):
+			warned[key] = true
+			ws[i].Severity = Bad
+			ws[i].Message = brokenMessage(w.Name, r)
+		case hasRow && r.Active():
+			ws[i].Message += " It is being renewed now."
+		case hasRow && r.Error != "" && r.ErrorAt.After(r.RenewedAt):
+			ws[i].Message += " Automatic renewal failed: " + r.Error + "."
+		case h.Renew.Auto && now.Before(w.Expires):
+			ws[i].Message += " Automatic renewal is on: the console renews it before then."
+		}
+	}
+	for key, r := range byKey {
+		if warned[key] || !RenewalBroken(r) {
+			continue
+		}
+		h := tokens[key]
+		name := h.Name
+		if name == "" {
+			name = h.Host
+		}
+		w := Warning{Kind: "host", HostID: h.ID, CredentialID: h.Credential, Name: name, Expires: r.ErrorAt, Severity: Bad, Message: brokenMessage(name, r)}
+		ws = append(ws, w)
+	}
+	sort.SliceStable(ws, func(i, j int) bool {
+		if (ws[i].Severity == Bad) != (ws[j].Severity == Bad) {
+			return ws[i].Severity == Bad
+		}
+		return ws[i].Expires.Before(ws[j].Expires)
+	})
+	return ws
+}
+
+// RenewalBroken reports a renewal that may have revoked its token without
+// saving a new one: failed, or interrupted while rotating.
+func RenewalBroken(r store.TokenRenewal) bool {
+	return r.State == store.RenewFailed || (r.State == store.RenewRotating && !r.OwnerAlive)
+}
+
+func brokenMessage(name string, r store.TokenRenewal) string {
+	why := r.Error
+	if why == "" {
+		why = store.InterruptedRotation
+	}
+	return fmt.Sprintf("The automatic renewal of the token of %s failed: %s. Reviews on it fail until a new token is saved.", name, strings.TrimSuffix(why, "."))
 }

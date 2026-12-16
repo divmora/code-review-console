@@ -22,7 +22,7 @@ func TestGitLabExpiryRefusesCrossHostRedirect(t *testing.T) {
 		http.Redirect(w, r, otherURL+r.URL.Path, http.StatusMovedPermanently)
 	}))
 	defer gl.Close()
-	_, _, _, err := gitlabExpiry(context.Background(), Host{Platform: GitLab, BaseURL: gl.URL, Token: "glpat-secret"})
+	_, _, _, _, err := gitlabExpiry(context.Background(), Host{Platform: GitLab, BaseURL: gl.URL, Token: "glpat-secret"})
 	if err == nil || !strings.Contains(err.Error(), "another host") {
 		t.Errorf("refused: %v", err)
 	}

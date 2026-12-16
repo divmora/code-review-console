@@ -42,6 +42,11 @@ type Memory struct {
 	audit        []store.AuditEntry
 	models       map[string]store.ModelProfile
 	settings     map[string][]byte
+	renewals     map[string]*store.TokenRenewal
+	// FailSaveRenewed makes the next n SaveRenewedToken calls fail, and
+	// FailRenewalWrites every UpdateTokenRenewal (tests of issue #214).
+	FailSaveRenewed   int
+	FailRenewalWrites bool
 }
 
 // New returns an empty store.

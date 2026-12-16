@@ -464,6 +464,8 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 	}
 	reMeta()
 	job.Run = func(ctx context.Context, rep *Report) error {
+		// The token as it is now: renewed while the job waited (issue #214).
+		tgt := s.current(tgt, ref.Repo)
 		if cur.By == "" { // requests from the admin panel are not budgeted
 			if why := s.overBudget(ctx, ref); why != "" {
 				rep.Skipped, rep.Note = true, why
@@ -590,6 +592,7 @@ func (s *Server) enqueueAnswerWith(tgt target, ref vcs.Ref, question string, ov 
 		Label: "answer " + ref.String(),
 		Meta:  meta(ref, "answer", "command"),
 		Run: func(ctx context.Context, rep *Report) error {
+			tgt := s.current(tgt, ref.Repo)
 			if why := s.overBudget(ctx, ref); why != "" {
 				rep.Skipped, rep.Note = true, why
 				return tgt.client.PostComment(ctx, &vcs.PR{Ref: ref}, "⏸️ Not answered: "+why+".")
@@ -616,6 +619,7 @@ func (s *Server) enqueueDiagram(tgt target, ref vcs.Ref, ov *config.Overrides, i
 		Label: "diagram " + ref.String(),
 		Meta:  meta(ref, "diagram", "command"),
 		Run: func(ctx context.Context, rep *Report) error {
+			tgt := s.current(tgt, ref.Repo)
 			pr := &vcs.PR{Ref: ref}
 			if ov != nil && ov.Diagram != nil && *ov.Diagram == "off" {
 				rep.Skipped, rep.Note = true, "flow diagrams are off for this repository"
@@ -664,6 +668,7 @@ func (s *Server) postHelpWith(tgt target, ref vcs.Ref, id string) error {
 		Key: fmt.Sprintf("help:%s:%d", ref.String(), time.Now().UnixNano()), Label: "help " + ref.String(),
 		Meta: meta(ref, "help", "command"),
 		Run: func(ctx context.Context, rep *Report) error {
+			tgt := s.current(tgt, ref.Repo)
 			return tgt.client.PostComment(ctx, &vcs.PR{Ref: ref}, helpText(firstNonEmpty(tgt.botName, s.tuning.Get(ctx).BotName)))
 		},
 	}, p, id)

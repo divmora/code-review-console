@@ -119,7 +119,10 @@ logs a warning once a day. A host's token expiry is read from the code host when
 or tested, a minute after start and then daily: GitLab reports it for personal, group and project
 access tokens (`/api/v4/personal_access_tokens/self`), GitHub for fine-grained and expiring tokens.
 GitHub Apps mint their own short-lived tokens, and Bitbucket doesn't report an expiry. The Code hosts
-page shows each token's expiry.
+page shows each token's expiry. GitLab tokens can also renew themselves before their end date
+(**Renew the token automatically** on the host or credential, issue #214): see
+[GitLab: renewing the token automatically](gitlab.md#renewing-the-token-automatically). A failed
+renewal adds its reason to the banner and the daily log warning.
 
 When a license expires, paid features keep working for its grace period (14 days unless
 the license says otherwise), with a banner in the admin panel. After that the console goes back

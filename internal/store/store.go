@@ -693,6 +693,29 @@ type Store interface {
 	// stopped (its jobs can be claimed at once).
 	HeartbeatOwner(ctx context.Context, owner string) error
 	RemoveOwner(ctx context.Context, owner string) error
+	// RunningQueued lists the saved jobs that have started, on any replica.
+	RunningQueued(ctx context.Context) ([]QueuedJob, error)
+
+	// Token renewals (issue #214). stale is how long a replica's
+	// heartbeat may be missing before its renewal counts as stopped.
+	ListTokenRenewals(ctx context.Context, stale time.Duration) ([]TokenRenewal, error)
+	// BeginTokenRenewal moves token to draining for owner, when no other
+	// replica renews it and no failed rotation of the same token
+	// (fingerprint) blocks it. It returns the token's row either way, and
+	// whether owner got it.
+	BeginTokenRenewal(ctx context.Context, token, owner, fingerprint, by string, stale time.Duration) (*TokenRenewal, bool, error)
+	// UpdateTokenRenewal moves owner's running renewal to state (reason is
+	// recorded as its error when set); ErrNotFound when it isn't owner's.
+	UpdateTokenRenewal(ctx context.Context, token, owner, state, reason string) error
+	// SaveRenewedToken stores the new token, audits it and ends the
+	// renewal, in one transaction; ErrNotFound when the renewal isn't
+	// owner's and rotating any more.
+	SaveRenewedToken(ctx context.Context, t RenewedToken) error
+	// ExpireTokenRenewals ends the renewals of replicas that stopped: one
+	// that was draining goes back to idle, one that was rotating fails
+	// (the token may be revoked). It returns the rows it changed.
+	ExpireTokenRenewals(ctx context.Context, stale time.Duration) ([]TokenRenewal, error)
+
 	// Change requests (operators' changes waiting for an admin).
 	CreateChangeRequest(ctx context.Context, c ChangeRequest) (*ChangeRequest, error)
 	GetChangeRequest(ctx context.Context, id int64) (*ChangeRequest, error)
@@ -1067,6 +1090,8 @@ var migrations = []string{
 	uniqueFindingsSQL,
 	// 28: finding outcomes (issue #179).
 	outcomesSQL,
+	// 29: automatic renewal of code host tokens (issue #214).
+	renewalsSQL,
 }
 
 // approvalSQL adds jobs.approval and job_metrics.approvals, filled in

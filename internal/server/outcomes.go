@@ -42,7 +42,10 @@ func (s *Server) settleOutcomes(ctx context.Context, tgt target, ref vcs.Ref) {
 	}
 	err = s.queue.Submit(&Job{
 		Key: "outcomes:" + ref.String(), Label: "outcomes " + ref.String(), Meta: meta(ref, "outcomes", "close"), Delay: outcomesDelay,
-		Run: func(ctx context.Context, rep *Report) error { return s.recordOutcomes(ctx, tgt, ref, rep) },
+		Hold: s.tokenHold(ref.Platform, ref.Host, tgt.host.ID, ref.Repo),
+		Run: func(ctx context.Context, rep *Report) error {
+			return s.recordOutcomes(ctx, s.current(tgt, ref.Repo), ref, rep)
+		},
 	})
 	if err != nil {
 		s.logger.Warn("could not queue a finding outcomes job", "pr", ref.String(), "error", err)

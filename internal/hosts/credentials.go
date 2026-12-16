@@ -41,6 +41,8 @@ type CredentialSettings struct {
 	BotName  string `json:"bot_name,omitempty" yaml:"bot_name,omitempty"`
 	Reviewer string `json:"reviewer,omitempty" yaml:"reviewer,omitempty"`
 	Email    string `json:"email,omitempty" yaml:"email,omitempty"` // Bitbucket, with APIToken
+	// Renew is the token's automatic renewal (GitLab, issue #214).
+	Renew Renewal `json:"renew,omitzero" yaml:"renew,omitempty"`
 }
 
 // CredentialSecrets are a credential's secret values, stored encrypted.
@@ -154,6 +156,7 @@ func (h Host) WithCredential(c Credential) Host {
 	h.Secrets = Secrets{Token: c.Token, APIToken: c.APIToken}
 	h.AppID = 0
 	h.Email = c.Settings.Email
+	h.Renew = c.Settings.Renew // the credential's own renewal, never the host's
 	if c.Settings.BotName != "" {
 		h.BotName = c.Settings.BotName
 	}
@@ -181,6 +184,9 @@ func (c *Credential) Normalize(h Host) error {
 	c.Settings.Reviewer = strings.TrimPrefix(strings.TrimSpace(c.Settings.Reviewer), "@")
 	c.Settings.Email = strings.TrimSpace(c.Settings.Email)
 	c.Token, c.APIToken = strings.TrimSpace(c.Token), strings.TrimSpace(c.APIToken)
+	if err := c.Settings.Renew.Validate(h.Platform); err != nil {
+		return err
+	}
 	switch h.Platform {
 	case GitHub, GitLab:
 		if c.Token == "" {
