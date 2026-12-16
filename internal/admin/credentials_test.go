@@ -48,7 +48,7 @@ func TestCredentialAPI(t *testing.T) {
 	}
 	var cv struct{ ID int64 }
 	_ = json.Unmarshal(body, &cv)
-	if code, body := e.do(t, "POST", fmt.Sprintf("/admin/api/hosts/%d/credentials", h.ID), csrf, map[string]any{"pattern": "acme", "token": "x"}); code != 400 || !bytes.Contains(body, []byte("already has a credential")) {
+	if code, body := e.do(t, "POST", fmt.Sprintf("/admin/api/hosts/%d/credentials", h.ID), csrf, map[string]any{"pattern": "acme", "token": "glpat-acme"}); code != 400 || !bytes.Contains(body, []byte("already has a credential")) {
 		t.Errorf("duplicate: %d %s", code, body)
 	}
 	if code, _ := e.do(t, "POST", fmt.Sprintf("/admin/api/hosts/%d/credentials", h.ID), csrf, map[string]any{"pattern": "", "token": "x"}); code != 400 {

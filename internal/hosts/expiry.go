@@ -26,6 +26,9 @@ type TokenExpiry struct {
 	Checked time.Time `json:"checked,omitzero"`
 	// Error is why the last lookup failed ("" = it worked).
 	Error string `json:"error,omitempty"`
+	// Scopes are the token's scopes, when the code host says (GitLab);
+	// nil when it doesn't.
+	Scopes []string `json:"scopes,omitempty"`
 }
 
 // expiryClient bounds lookups; tests replace it.
@@ -43,8 +46,8 @@ func LookupTokenExpiry(ctx context.Context, h Host) TokenExpiry {
 	out := TokenExpiry{Checked: time.Now()}
 	switch {
 	case h.Platform == GitLab && h.Token != "":
-		exp, known, err := gitlabExpiry(ctx, h)
-		out.Expires, out.Known = exp, known
+		exp, known, scopes, err := gitlabExpiry(ctx, h)
+		out.Expires, out.Known, out.Scopes = exp, known, scopes
 		if err != nil {
 			out.Error = err.Error()
 		}
@@ -58,10 +61,10 @@ func LookupTokenExpiry(ctx context.Context, h Host) TokenExpiry {
 	return out
 }
 
-func gitlabExpiry(ctx context.Context, h Host) (time.Time, bool, error) {
+func gitlabExpiry(ctx context.Context, h Host) (time.Time, bool, []string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(h.BaseURL, "/")+"/api/v4/personal_access_tokens/self", nil)
 	if err != nil {
-		return time.Time{}, false, err
+		return time.Time{}, false, nil, err
 	}
 	req.Header.Set("PRIVATE-TOKEN", h.Token)
 	c := expiryClient
@@ -70,34 +73,35 @@ func gitlabExpiry(ctx context.Context, h Host) (time.Time, bool, error) {
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return time.Time{}, false, fmt.Errorf("token expiry: %w", err)
+		return time.Time{}, false, nil, fmt.Errorf("token expiry: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound:
-		return time.Time{}, false, nil // older GitLab: not reported
+		return time.Time{}, false, nil, nil // older GitLab: not reported
 	case http.StatusUnauthorized:
-		return time.Time{}, false, fmt.Errorf("GitLab rejected the token (expired or revoked)")
+		return time.Time{}, false, nil, fmt.Errorf("GitLab rejected the token (expired or revoked)")
 	default:
-		return time.Time{}, false, fmt.Errorf("token expiry: GitLab answered HTTP %d", resp.StatusCode)
+		return time.Time{}, false, nil, fmt.Errorf("token expiry: GitLab answered HTTP %d", resp.StatusCode)
 	}
 	var body struct {
-		ExpiresAt *string `json:"expires_at"`
+		ExpiresAt *string  `json:"expires_at"`
+		Scopes    []string `json:"scopes"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
-		return time.Time{}, false, fmt.Errorf("token expiry: %w", err)
+		return time.Time{}, false, nil, fmt.Errorf("token expiry: %w", err)
 	}
 	if body.ExpiresAt == nil || *body.ExpiresAt == "" {
-		return time.Time{}, true, nil // never expires
+		return time.Time{}, true, body.Scopes, nil // never expires
 	}
 	// A date: GitLab stops accepting the token at 00:00 UTC on it (issue
 	// #132), not at the end of that day.
 	d, err := time.Parse("2006-01-02", *body.ExpiresAt)
 	if err != nil {
-		return time.Time{}, false, fmt.Errorf("token expiry: %q: %w", *body.ExpiresAt, err)
+		return time.Time{}, false, nil, fmt.Errorf("token expiry: %q: %w", *body.ExpiresAt, err)
 	}
-	return d, true, nil
+	return d, true, body.Scopes, nil
 }
 
 func githubExpiry(ctx context.Context, h Host) (time.Time, error) {
@@ -137,6 +141,13 @@ func githubExpiry(ctx context.Context, h Host) (time.Time, error) {
 // CheckTokenExpiry looks up h's token expiry and remembers it.
 func (r *Registry) CheckTokenExpiry(ctx context.Context, h Host) TokenExpiry {
 	e := LookupTokenExpiry(ctx, h)
+	r.RecordTokenExpiry(h, e)
+	return e
+}
+
+// RecordTokenExpiry remembers e as what is known about h's token (the
+// host's own, or its credential's).
+func (r *Registry) RecordTokenExpiry(h Host, e TokenExpiry) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if h.Credential != 0 {
@@ -144,13 +155,12 @@ func (r *Registry) CheckTokenExpiry(ctx context.Context, h Host) TokenExpiry {
 			r.credExpiry = map[int64]TokenExpiry{}
 		}
 		r.credExpiry[h.Credential] = e
-		return e
+		return
 	}
 	if r.expiry == nil {
 		r.expiry = map[int64]TokenExpiry{}
 	}
 	r.expiry[h.ID] = e
-	return e
 }
 
 // RefreshTokenExpiry checks every enabled host and its active credentials.

@@ -34,6 +34,8 @@ type credentialView struct {
 	TokenExpiry *hosts.TokenExpiry `json:"token_expiry,omitempty"`
 	Check       *hosts.Check       `json:"check,omitempty"`
 	Mention     string             `json:"mention,omitempty"`
+	// Change says what a save with a new token changed (issue #213).
+	Change *tokenChange `json:"change,omitempty"`
 }
 
 func (a *Admin) viewCredential(ctx context.Context, h hosts.Host, c hosts.Credential) credentialView {
@@ -60,6 +62,7 @@ type credentialReq struct {
 	Settings hosts.CredentialSettings `json:"settings"`
 	Token    *string                  `json:"token"`
 	APIToken *string                  `json:"api_token"`
+	tokenOpts
 }
 
 func (req credentialReq) apply(c *hosts.Credential) {
@@ -89,7 +92,7 @@ func (a *Admin) apiCreateCredential(w http.ResponseWriter, r *http.Request, s *s
 	}
 	c := hosts.Credential{HostID: h.ID, Enabled: true}
 	req.apply(&c)
-	a.saveCredential(w, r, s, h, c, http.StatusCreated)
+	a.saveCredential(w, r, s, h, nil, c, req.tokenOpts, http.StatusCreated)
 }
 
 func (a *Admin) credentialByID(w http.ResponseWriter, r *http.Request) (hosts.Credential, hosts.Host, bool) {
@@ -123,23 +126,59 @@ func (a *Admin) apiUpdateCredential(w http.ResponseWriter, r *http.Request, s *s
 	if !decode(w, r, &req) {
 		return
 	}
+	old := c
 	req.apply(&c)
-	a.saveCredential(w, r, s, h, c, http.StatusOK)
+	a.saveCredential(w, r, s, h, &old, c, req.tokenOpts, http.StatusOK)
 }
 
-func (a *Admin) saveCredential(w http.ResponseWriter, r *http.Request, s *store.Session, h hosts.Host, c hosts.Credential, status int) {
+// saveCredential stores c. old is the credential as it was (nil for a new
+// one): a new token is checked like a host's (issue #213).
+func (a *Admin) saveCredential(w http.ResponseWriter, r *http.Request, s *store.Session, h hosts.Host, old *hosts.Credential, c hosts.Credential, opts tokenOpts, status int) {
+	var tc *tokenCheck
+	if err := c.Normalize(h); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	var was *hosts.Host
+	if old != nil {
+		x := h.WithCredential(*old)
+		was = &x
+	}
+	if target := h.WithCredential(c); newHostSecret(was, target) {
+		var prevCheck *hosts.Check
+		var prevExpiry *hosts.TokenExpiry
+		if old != nil {
+			if ch, ok := a.Hosts.CredentialCheckOf(old.ID); ok {
+				prevCheck = &ch
+			}
+			if e, ok := a.Hosts.CredentialExpiryOf(old.ID); ok {
+				prevExpiry = &e
+			}
+		}
+		var ok bool
+		if tc, ok = a.precheckToken(w, r, target, prevCheck, prevExpiry, opts); !ok {
+			return
+		}
+	}
 	saved, err := a.Hosts.SaveCredential(r.Context(), c, s.Email)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	a.logger.Info("admin saved credential", "by", s.Email, "host", h.Host, "credential", saved.ID, "pattern", saved.Pattern, "enabled", saved.Enabled)
-	if saved.Enabled && h.Enabled {
+	switch {
+	case tc != nil && !tc.change.Unchecked:
+		tc.record(a, h.WithCredential(saved))
+	case saved.Enabled && h.Enabled:
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		a.Hosts.CheckTokenExpiry(ctx, h.WithCredential(saved))
 		cancel()
 	}
-	writeJSON(w, status, a.viewCredential(r.Context(), h, saved))
+	v := a.viewCredential(r.Context(), h, saved)
+	if tc != nil {
+		v.Change = &tc.change
+	}
+	writeJSON(w, status, v)
 }
 
 func (a *Admin) apiDeleteCredential(w http.ResponseWriter, r *http.Request, s *store.Session) {
@@ -169,8 +208,20 @@ func (a *Admin) apiTestCredential(w http.ResponseWriter, r *http.Request, s *sto
 }
 
 // checkToken asks the code host who h's token (the host's own or a
-// credential's) belongs to, and when it expires.
+// credential's) belongs to, and when it expires, and remembers the expiry.
 func (a *Admin) checkToken(ctx context.Context, h hosts.Host) (hosts.Check, string, *hosts.TokenExpiry) {
+	res, user, e, _ := probeToken(ctx, h)
+	if e != nil {
+		a.Hosts.RecordTokenExpiry(h, *e)
+	}
+	return res, user, e
+}
+
+// probeToken is checkToken without remembering anything, so a token can
+// be checked before it is saved (issue #213). rejected is true when the
+// code host answered the token with a no (HTTP 401, 403 or 404, or no
+// user), as opposed to not answering at all.
+func probeToken(ctx context.Context, h hosts.Host) (res hosts.Check, user string, e *hosts.TokenExpiry, rejected bool) {
 	var c interface {
 		CurrentUser(context.Context) (string, error)
 	}
@@ -182,21 +233,29 @@ func (a *Admin) checkToken(ctx context.Context, h hosts.Host) (hosts.Check, stri
 	case hosts.Bitbucket:
 		c = vcs.NewBitbucket(h.BaseURL, vcs.BitbucketAuth{Token: h.Token, Email: h.Email, APIToken: h.APIToken})
 	default:
-		return hosts.Check{Summary: "Unsupported platform", Message: "unsupported platform " + h.Platform, At: time.Now(), Source: "test"}, "", nil
+		return hosts.Check{Summary: "Unsupported platform", Message: "unsupported platform " + h.Platform, At: time.Now(), Source: "test"}, "", nil, true
 	}
 	user, err := c.CurrentUser(ctx)
 	if err == nil && user == "" {
-		err = errors.New("the code host returned no user for the token")
+		err, rejected = errors.New("the code host returned no user for the token"), true
+	}
+	var he *vcs.HTTPError
+	if errors.As(err, &he) {
+		switch he.Status {
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+			rejected = true
+		}
 	}
 	if err != nil {
 		msg := err.Error()
 		if h.Platform == hosts.Bitbucket && h.Token != "" {
 			msg += " (access tokens have no user: set the reviewer name)"
 		}
-		return hosts.Check{OK: false, Summary: hosts.Summarize(err), Message: msg, At: time.Now(), Source: "test"}, "", nil
+		return hosts.Check{OK: false, Summary: hosts.Summarize(err), Message: msg, At: time.Now(), Source: "test"}, "", nil, rejected
 	}
 	msg := "connected as @" + user
-	e := a.Hosts.CheckTokenExpiry(ctx, h)
+	x := hosts.LookupTokenExpiry(ctx, h)
+	e = &x
 	switch {
 	case e.Known && e.Expires.IsZero():
 		msg += "; the token never expires"
@@ -206,7 +265,7 @@ func (a *Admin) checkToken(ctx context.Context, h hosts.Host) (hosts.Check, stri
 			msg += " (" + strconv.Itoa(d) + " days left: replace it soon)"
 		}
 	}
-	return hosts.Check{OK: true, Summary: "OK as @" + user, Message: msg, At: time.Now(), User: user, Source: "test"}, user, &e
+	return hosts.Check{OK: true, Summary: "OK as @" + user, Message: msg, At: time.Now(), User: user, Source: "test"}, user, e, false
 }
 
 // credentialOf names the credential a repository uses (nil: the host's own).

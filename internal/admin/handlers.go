@@ -956,6 +956,8 @@ type hostView struct {
 	// "token" (the token user).
 	Mention       string `json:"mention,omitempty"`
 	MentionSource string `json:"mention_source,omitempty"`
+	// Change says what a save with a new token changed (issue #213).
+	Change *tokenChange `json:"change,omitempty"`
 	// Credentials are used instead of the host's own token for the
 	// repositories their patterns cover (issue #136).
 	Credentials []credentialView `json:"credentials"`
@@ -1233,6 +1235,7 @@ type hostReq struct {
 	Token         *string        `json:"token"`
 	AppPrivateKey *string        `json:"app_private_key"`
 	APIToken      *string        `json:"api_token"`
+	tokenOpts
 }
 
 func (req hostReq) apply(h *hosts.Host) {
@@ -1255,7 +1258,31 @@ func (req hostReq) apply(h *hosts.Host) {
 	}
 }
 
-func (a *Admin) saveHost(w http.ResponseWriter, r *http.Request, s *store.Session, h hosts.Host, status int) {
+// saveHost stores h. old is the host as it was (nil for a new one): a
+// new token is checked with the code host before it replaces the old one
+// (issue #213).
+func (a *Admin) saveHost(w http.ResponseWriter, r *http.Request, s *store.Session, old *hosts.Host, h hosts.Host, opts tokenOpts, status int) {
+	var tc *tokenCheck
+	if newHostSecret(old, h) {
+		if err := h.Validate(); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		var prevCheck *hosts.Check
+		var prevExpiry *hosts.TokenExpiry
+		if old != nil {
+			if c, ok := a.Hosts.CheckOf(old.ID); ok {
+				prevCheck = &c
+			}
+			if e, ok := a.Hosts.TokenExpiryOf(old.ID); ok {
+				prevExpiry = &e
+			}
+		}
+		var ok bool
+		if tc, ok = a.precheckToken(w, r, h, prevCheck, prevExpiry, opts); !ok {
+			return
+		}
+	}
 	saved, err := a.Hosts.Save(r.Context(), h, s.Email)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -1265,12 +1292,19 @@ func (a *Admin) saveHost(w http.ResponseWriter, r *http.Request, s *store.Sessio
 	if fresh, ok := a.Hosts.Get(saved.ID); ok {
 		saved = fresh
 	}
-	if saved.Enabled {
+	switch {
+	case tc != nil && !tc.change.Unchecked:
+		tc.record(a, saved)
+	case saved.Enabled:
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		a.Hosts.CheckTokenExpiry(ctx, saved)
 		cancel()
 	}
-	writeJSON(w, status, a.viewHost(r.Context(), saved, a.hookStats(r.Context())))
+	v := a.viewHost(r.Context(), saved, a.hookStats(r.Context()))
+	if tc != nil {
+		v.Change = &tc.change
+	}
+	writeJSON(w, status, v)
 }
 
 func (a *Admin) apiCreateHost(w http.ResponseWriter, r *http.Request, s *store.Session) {
@@ -1298,7 +1332,7 @@ func (a *Admin) apiCreateHost(w http.ResponseWriter, r *http.Request, s *store.S
 		writeLicenseError(w, err)
 		return
 	}
-	a.saveHost(w, r, s, h, http.StatusCreated)
+	a.saveHost(w, r, s, nil, h, req.tokenOpts, http.StatusCreated)
 }
 
 func (a *Admin) hostByID(w http.ResponseWriter, r *http.Request) (hosts.Host, bool) {
@@ -1327,6 +1361,7 @@ func (a *Admin) apiUpdateHost(w http.ResponseWriter, r *http.Request, s *store.S
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the platform of a host cannot change; add a new host"})
 		return
 	}
+	old := h
 	oldHost, oldBot, oldReviewer := h.Host, h.BotName, h.Reviewer
 	req.apply(&h)
 	if (h.BotName != oldBot || h.Reviewer != oldReviewer) && (h.BotName != "" || h.Reviewer != "") && !a.require(w, license.Hosts) {
@@ -1340,7 +1375,7 @@ func (a *Admin) apiUpdateHost(w http.ResponseWriter, r *http.Request, s *store.S
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the URL points at another host (" + h.Host + "); add it as a new host"})
 		return
 	}
-	a.saveHost(w, r, s, h, http.StatusOK)
+	a.saveHost(w, r, s, &old, h, req.tokenOpts, http.StatusOK)
 }
 
 func (a *Admin) apiDeleteHost(w http.ResponseWriter, r *http.Request, s *store.Session) {
