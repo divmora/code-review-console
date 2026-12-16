@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.20.0](https://github.com/divmora/code-review-console/compare/v0.19.0...v0.20.0) (2026-12-16)
+
+
+### Features
+
+* **hosts:** renew GitLab tokens automatically before they expire ([#214](https://github.com/divmora/code-review-console/issues/214)) ([#217](https://github.com/divmora/code-review-console/issues/217)) ([4ca499d](https://github.com/divmora/code-review-console/commit/4ca499d0d393b4eb2e4f3450d158492bf2d71779))
+
+
+### Bug Fixes
+
+* **hosts:** check a new token before it replaces the working one ([#215](https://github.com/divmora/code-review-console/issues/215)) ([d6aa806](https://github.com/divmora/code-review-console/commit/d6aa806e5bd824b41b28f400e3c8e769c4cb89cd)), refs [#213](https://github.com/divmora/code-review-console/issues/213)
+
 ## [0.19.0](https://github.com/divmora/code-review-console/compare/v0.18.0...v0.19.0) (2026-12-13)
 
 
