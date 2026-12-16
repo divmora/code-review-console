@@ -199,6 +199,7 @@ func New(cfg *config.Config, exec executor.Executor, logger *slog.Logger, deps D
 		go s.pruneLoop()
 		go s.tuningLoop()
 		go s.expiryLoop()
+		go s.renewLoop()
 		s.durableDone = make(chan struct{})
 		go s.durableLoop()
 		go s.hostsLoop()
@@ -282,7 +283,11 @@ func (s *Server) expiryLoop() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		s.hosts.RefreshTokenExpiry(ctx)
 		cancel()
-		for _, w := range expiry.All(s.lic().Status(), s.hosts, time.Now()) {
+		ws := expiry.All(s.lic().Status(), s.hosts, time.Now())
+		if rs, err := s.store.ListTokenRenewals(context.Background(), ownerStale); err == nil {
+			ws = expiry.Renewals(ws, s.hosts, rs, time.Now())
+		}
+		for _, w := range ws {
 			s.logger.Warn(w.Message, "kind", w.Kind, "name", w.Name, "expires", w.Expires.UTC().Format(time.RFC3339), "days_left", w.Days)
 		}
 		select {

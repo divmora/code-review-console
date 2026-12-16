@@ -85,6 +85,8 @@ type Admin struct {
 	Reviewer interface {
 		ReviewNow(ctx context.Context, ref vcs.Ref, full bool, by string) error
 	}
+	// Renewer renews GitLab tokens now (the server); nil hides "Renew now".
+	Renewer Renewer
 	// Labels reads a repository's labels for the label picker (the
 	// server); nil leaves only typed patterns.
 	Labels interface {

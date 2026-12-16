@@ -110,8 +110,12 @@ type Job struct {
 	// running job's context is then cancelled with a *Superseded cause;
 	// Run sees it with context.Cause.
 	Supersedes func(running *Job) *Superseded
-	Delay      time.Duration
-	Label      string
+	// Hold, when set, is asked before the job starts; a non-empty answer
+	// says why it must wait (its code host token is being renewed, issue
+	// #214), and the job is asked again after holdWait.
+	Hold  func(ctx context.Context) string
+	Delay time.Duration
+	Label string
 	// Durable is the ID of the job's saved copy in the database, so a
 	// waiting job survives a restart ("" = not saved).
 	Durable string
@@ -451,12 +455,65 @@ func (q *Queue) worker() {
 	}
 }
 
-func (q *Queue) runKey(key string) {
-	q.mu.Lock()
+// holdWait is how long a held job waits before it is asked again.
+var holdWait = 5 * time.Second
+
+// startable is the pending job of key when it may start now: not gone,
+// not already running (re-pushed when it finishes) and not debounced
+// again (a later timer pushes it). mu must be held.
+func (q *Queue) startable(key string) (*pending, bool) {
 	p, ok := q.pending[key]
 	if !ok || q.running[key] != nil || time.Now().Before(p.readyAt) {
-		// Gone, already running (re-pushed when it finishes) or debounced
-		// again (a later timer will push it).
+		return nil, false
+	}
+	return p, true
+}
+
+// held asks job j of p whether it must wait (Job.Hold), outside the
+// lock. A held job stays pending and is asked again after holdWait; true
+// means it was held or changed meanwhile (pushed again), so the caller
+// stops.
+func (q *Queue) held(key string, p *pending, j *Job) bool {
+	if j.Hold == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(q.ctx, 10*time.Second)
+	why := j.Hold(ctx)
+	cancel()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	cur, ok := q.startable(key)
+	switch {
+	case !ok:
+		return true
+	case cur != p || cur.job != j:
+		q.push(key) // replaced meanwhile: ask the newer job
+		return true
+	case why == "":
+		return false
+	}
+	p.readyAt = time.Now().Add(holdWait)
+	p.rec.ReadyAt, p.rec.Waiting = p.readyAt, why
+	q.schedule(key, holdWait)
+	return true
+}
+
+func (q *Queue) runKey(key string) {
+	q.mu.Lock()
+	p, ok := q.startable(key)
+	var j *Job
+	if ok {
+		j = p.job
+	}
+	q.mu.Unlock()
+	if !ok || q.held(key, p, j) {
+		return
+	}
+	q.mu.Lock()
+	if cur, ok := q.startable(key); !ok || cur != p || cur.job != j {
+		if ok {
+			q.push(key)
+		}
 		q.mu.Unlock()
 		return
 	}

@@ -25,7 +25,7 @@ import (
 
 const (
 	heartbeatEvery = 30 * time.Second
-	ownerStale     = 90 * time.Second
+	ownerStale     = store.OwnerStale
 )
 
 // queuedPayload is what it takes to queue a job again.
@@ -61,6 +61,7 @@ func payloadFor(kind string, tgt target, ref vcs.Ref) queuedPayload {
 // submit queues j and, with a database, saves it first so it survives a
 // restart. id is the saved copy to reuse (a restored job), or "".
 func (s *Server) submit(j *Job, p queuedPayload, id string) error {
+	j.Hold = s.tokenHold(p.Platform, p.Host, p.HostID, p.Repo)
 	if s.store == nil {
 		return s.queue.Submit(j)
 	}

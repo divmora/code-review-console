@@ -65,6 +65,8 @@ type Settings struct {
 	SkipTLSVerify    bool   `json:"skip_tls_verify,omitempty" yaml:"skip_tls_verify,omitempty"`     // GitLab
 	BotName          string `json:"bot_name,omitempty" yaml:"bot_name,omitempty"`
 	Reviewer         string `json:"reviewer,omitempty" yaml:"reviewer,omitempty"`
+	// Renew is the token's automatic renewal (GitLab, issue #214).
+	Renew Renewal `json:"renew,omitzero" yaml:"renew,omitempty"`
 }
 
 // Secrets are a host's secret values; they are stored encrypted.
@@ -169,6 +171,9 @@ func clean(in []string) []string {
 
 // Validate checks that a host can authenticate API calls and webhooks.
 func (h Host) Validate() error {
+	if err := h.Renew.Validate(h.Platform); err != nil {
+		return err
+	}
 	switch h.Platform {
 	// The host's own token is optional: credentials (issue #136) can cover
 	// its repositories instead, and a repository neither covers fails with

@@ -36,14 +36,17 @@ type credentialView struct {
 	Mention     string             `json:"mention,omitempty"`
 	// Change says what a save with a new token changed (issue #213).
 	Change *tokenChange `json:"change,omitempty"`
+	// Renewal is the token's automatic renewal (GitLab, issue #214).
+	Renewal *renewalView `json:"renewal,omitempty"`
 }
 
-func (a *Admin) viewCredential(ctx context.Context, h hosts.Host, c hosts.Credential) credentialView {
+func (a *Admin) viewCredential(ctx context.Context, h hosts.Host, c hosts.Credential, rs map[string]store.TokenRenewal) credentialView {
 	v := credentialView{ID: c.ID, HostID: c.HostID, Name: c.Name, Pattern: c.Pattern, Enabled: c.Enabled, Settings: c.Settings,
 		Secrets: c.SecretStatus(), CreatedAt: c.CreatedAt, CreatedBy: c.CreatedBy, UpdatedAt: c.UpdatedAt, UpdatedBy: c.UpdatedBy}
 	if e, ok := a.Hosts.CredentialExpiryOf(c.ID); ok {
 		v.TokenExpiry = &e
 	}
+	v.Renewal = a.viewRenewal(h.WithCredential(c), rs)
 	if ch, ok := a.Hosts.CredentialCheckOf(c.ID); ok {
 		v.Check = &ch
 	}
@@ -174,7 +177,7 @@ func (a *Admin) saveCredential(w http.ResponseWriter, r *http.Request, s *store.
 		a.Hosts.CheckTokenExpiry(ctx, h.WithCredential(saved))
 		cancel()
 	}
-	v := a.viewCredential(r.Context(), h, saved)
+	v := a.viewCredential(r.Context(), h, saved, a.renewals(r.Context()))
 	if tc != nil {
 		v.Change = &tc.change
 	}

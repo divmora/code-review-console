@@ -29,6 +29,9 @@ type TokenExpiry struct {
 	// Scopes are the token's scopes, when the code host says (GitLab);
 	// nil when it doesn't.
 	Scopes []string `json:"scopes,omitempty"`
+	// Created is when the token was created, when the code host says
+	// (GitLab): a renewed token lasts as long by default.
+	Created time.Time `json:"created,omitzero"`
 }
 
 // expiryClient bounds lookups; tests replace it.
@@ -46,8 +49,8 @@ func LookupTokenExpiry(ctx context.Context, h Host) TokenExpiry {
 	out := TokenExpiry{Checked: time.Now()}
 	switch {
 	case h.Platform == GitLab && h.Token != "":
-		exp, known, scopes, err := gitlabExpiry(ctx, h)
-		out.Expires, out.Known, out.Scopes = exp, known, scopes
+		exp, known, scopes, created, err := gitlabExpiry(ctx, h)
+		out.Expires, out.Known, out.Scopes, out.Created = exp, known, scopes, created
 		if err != nil {
 			out.Error = err.Error()
 		}
@@ -61,10 +64,10 @@ func LookupTokenExpiry(ctx context.Context, h Host) TokenExpiry {
 	return out
 }
 
-func gitlabExpiry(ctx context.Context, h Host) (time.Time, bool, []string, error) {
+func gitlabExpiry(ctx context.Context, h Host) (time.Time, bool, []string, time.Time, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(h.BaseURL, "/")+"/api/v4/personal_access_tokens/self", nil)
 	if err != nil {
-		return time.Time{}, false, nil, err
+		return time.Time{}, false, nil, time.Time{}, err
 	}
 	req.Header.Set("PRIVATE-TOKEN", h.Token)
 	c := expiryClient
@@ -73,35 +76,40 @@ func gitlabExpiry(ctx context.Context, h Host) (time.Time, bool, []string, error
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return time.Time{}, false, nil, fmt.Errorf("token expiry: %w", err)
+		return time.Time{}, false, nil, time.Time{}, fmt.Errorf("token expiry: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound:
-		return time.Time{}, false, nil, nil // older GitLab: not reported
+		return time.Time{}, false, nil, time.Time{}, nil // older GitLab: not reported
 	case http.StatusUnauthorized:
-		return time.Time{}, false, nil, fmt.Errorf("GitLab rejected the token (expired or revoked)")
+		return time.Time{}, false, nil, time.Time{}, fmt.Errorf("GitLab rejected the token (expired or revoked)")
 	default:
-		return time.Time{}, false, nil, fmt.Errorf("token expiry: GitLab answered HTTP %d", resp.StatusCode)
+		return time.Time{}, false, nil, time.Time{}, fmt.Errorf("token expiry: GitLab answered HTTP %d", resp.StatusCode)
 	}
 	var body struct {
-		ExpiresAt *string  `json:"expires_at"`
-		Scopes    []string `json:"scopes"`
+		ExpiresAt *string    `json:"expires_at"`
+		Scopes    []string   `json:"scopes"`
+		CreatedAt *time.Time `json:"created_at"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
-		return time.Time{}, false, nil, fmt.Errorf("token expiry: %w", err)
+		return time.Time{}, false, nil, time.Time{}, fmt.Errorf("token expiry: %w", err)
+	}
+	var created time.Time
+	if body.CreatedAt != nil {
+		created = *body.CreatedAt
 	}
 	if body.ExpiresAt == nil || *body.ExpiresAt == "" {
-		return time.Time{}, true, body.Scopes, nil // never expires
+		return time.Time{}, true, body.Scopes, created, nil // never expires
 	}
 	// A date: GitLab stops accepting the token at 00:00 UTC on it (issue
 	// #132), not at the end of that day.
 	d, err := time.Parse("2006-01-02", *body.ExpiresAt)
 	if err != nil {
-		return time.Time{}, false, nil, fmt.Errorf("token expiry: %q: %w", *body.ExpiresAt, err)
+		return time.Time{}, false, nil, time.Time{}, fmt.Errorf("token expiry: %q: %w", *body.ExpiresAt, err)
 	}
-	return d, true, body.Scopes, nil
+	return d, true, body.Scopes, created, nil
 }
 
 func githubExpiry(ctx context.Context, h Host) (time.Time, error) {

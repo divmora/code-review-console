@@ -68,6 +68,28 @@ To replace a token that is about to expire:
 
 Don't use GitLab's **Rotate** button for this: it ends the old token at once, before the new one is in the console, so reviews fail until it is saved.
 
+## Renewing the token automatically
+
+Instead of replacing it by hand, the console can renew a GitLab token itself. Edit the host (or a credential) and tick **Renew the token automatically** (off by default):
+
+- **Days before the end date** (default 14): when the renewal starts. The console checks every hour.
+- **New token lasts (days)**: the new token's lifetime. Empty: as long as the current token lasted (from its creation to its end date), or 90 days when GitLab doesn't say. The console always sends an explicit end date (GitLab would otherwise make it one week). If the date is past the instance's maximum token lifetime, GitLab refuses it and the console shows GitLab's message: set a shorter lifetime.
+
+**Renew now**, on the host's row and on each credential, does the same at once, also after a suspected leak.
+
+How a renewal runs, because GitLab revokes the old token the moment it issues the new one:
+
+1. New reviews (and other jobs) that use the token wait, on every replica; reviews already running finish first (at most the job timeout).
+2. The console calls `POST /api/v4/personal_access_tokens/self/rotate` with the end date, saves the new token encrypted, and writes an audit entry (`host.token.renew` or `credential.token.renew`, with the old and new end dates, never the token). The waiting reviews then run with the new token.
+3. Only one replica renews a given token at a time.
+
+The token must be able to rotate itself: a personal, group or project access token with the **api** or **self_rotate** scope, on GitLab 16.10 or later. The host editor says so when the token's scopes can't do it. Hosts that come from the config file (read-only) can't be renewed: the console couldn't write the new token back.
+
+When a renewal fails:
+
+- If GitLab refused (a date past the maximum lifetime, a missing scope) or couldn't be reached, the old token still works: the Code hosts page and the expiry banner show the reason, the daily log warning names it, and the console tries again an hour later.
+- If GitLab may have rotated the token but the console has no new one saved (GitLab answered with an error after the request went out, or the database could not store the new token after several tries), the old token no longer works. The host shows **Renewal failed: replace the token**, the banner turns red, and the console never rotates that token again: GitLab's reuse detection would revoke the whole token family if a revoked token were rotated. Create a new token in GitLab and paste it into the host; that clears it.
+
 ## CI instead of a server
 
 The free [code-review-bot](https://github.com/divmora/code-review-bot) CLI can run in GitLab CI instead: see its `examples/gitlab-ci.yml`. `CI_JOB_TOKEN` cannot write MR notes, so provide `GITLAB_TOKEN` as a masked CI/CD variable.

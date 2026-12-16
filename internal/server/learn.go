@@ -166,7 +166,9 @@ func (s *Server) authorRole(ctx context.Context, tgt target, ref vcs.Ref, author
 func (s *Server) remember(tgt target, ref vcs.Ref, text, author, sourceRef string) error {
 	return s.queue.Submit(&Job{
 		Key: "remember:" + sourceRef, Label: "remember " + ref.String(), Meta: meta(ref, "remember", "command"),
+		Hold: s.tokenHold(ref.Platform, ref.Host, tgt.host.ID, ref.Repo),
 		Run: func(ctx context.Context, rep *Report) error {
+			tgt := s.current(tgt, ref.Repo)
 			if !s.lic().Has(license.Learnings) {
 				return tgt.client.PostComment(ctx, &vcs.PR{Ref: ref}, "Team learnings are part of the licensed Divmora console; this console has no license for them, so nothing was saved.")
 			}
@@ -207,7 +209,9 @@ func (s *Server) learnFromReply(tgt target, ref vcs.Ref, in learnInput, sourceRe
 	}
 	return s.queue.Submit(&Job{
 		Key: "learn:" + sourceRef, Label: "learn " + ref.String(), Meta: meta(ref, "learn", "reply"),
+		Hold: s.tokenHold(ref.Platform, ref.Host, tgt.host.ID, ref.Repo),
 		Run: func(ctx context.Context, rep *Report) error {
+			tgt := s.current(tgt, ref.Repo)
 			in.Existing = s.learningsFor(ctx, ref)
 			b, _ := json.Marshal(in)
 			t, err := s.newTask(ctx, tgt, ref, "learn", nil)

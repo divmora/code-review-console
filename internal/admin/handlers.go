@@ -25,7 +25,6 @@ import (
 	"github.com/divmora/code-review-bot/pkg/vcs"
 	"github.com/divmora/code-review-console/internal/config"
 	"github.com/divmora/code-review-console/internal/ee/license"
-	"github.com/divmora/code-review-console/internal/expiry"
 	"github.com/divmora/code-review-console/internal/hosts"
 	"github.com/divmora/code-review-console/internal/secrets"
 	"github.com/divmora/code-review-console/internal/settings"
@@ -166,6 +165,7 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /admin/api/hosts/{id}", a.requireAPI(a.apiUpdateHost))
 	mux.HandleFunc("DELETE /admin/api/hosts/{id}", a.requireAPI(a.apiDeleteHost))
 	mux.HandleFunc("POST /admin/api/hosts/{id}/test", a.requireAPI(a.apiTestHost))
+	mux.HandleFunc("POST /admin/api/hosts/{id}/renew", a.requireAPI(a.apiRenewHost))
 	mux.HandleFunc("POST /admin/api/hosts/{id}/webhooks", a.requireAPI(a.apiCreateWebhook))
 	mux.HandleFunc("PUT /admin/api/webhooks/{wid}", a.requireAPI(a.apiUpdateWebhook))
 	mux.HandleFunc("DELETE /admin/api/webhooks/{wid}", a.requireAPI(a.apiDeleteWebhook))
@@ -179,6 +179,7 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /admin/api/credentials/{cid}", a.requireAPI(a.apiUpdateCredential))
 	mux.HandleFunc("DELETE /admin/api/credentials/{cid}", a.requireAPI(a.apiDeleteCredential))
 	mux.HandleFunc("POST /admin/api/credentials/{cid}/test", a.requireAPI(a.apiTestCredential))
+	mux.HandleFunc("POST /admin/api/credentials/{cid}/renew", a.requireAPI(a.apiRenewCredential))
 	mux.HandleFunc("GET /admin/api/settings", a.requireAPI(a.apiGetSettings))
 	mux.HandleFunc("PUT /admin/api/settings", a.requireAPI(a.apiPutSettings))
 	mux.HandleFunc("GET /admin/api/tuning", a.requireAPI(a.apiGetTuning))
@@ -250,7 +251,7 @@ func (a *Admin) apiMe(w http.ResponseWriter, r *http.Request, s *store.Session) 
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"email": s.Email, "name": firstNonEmpty(s.Name, s.Email), "expires": s.Expires, "csrf": s.CSRF, "version": version.Version, "license": a.Lic.Status(), "free_retention_days": license.FreeRetentionDays, "profiles": a.profileNames(r), "allowlist": eff.Allowlist, "require_reviewer": eff.RequireReviewer,
-		"setup": setup, "reviews_paused": a.reviewsPaused(), "role": s.Role, "pending_approvals": a.pendingFor(r.Context(), s), "expiry_warnings": expiry.All(a.Lic.Status(), a.Hosts, time.Now()),
+		"setup": setup, "reviews_paused": a.reviewsPaused(), "role": s.Role, "pending_approvals": a.pendingFor(r.Context(), s), "expiry_warnings": a.expiryWarnings(r.Context()),
 	})
 }
 
@@ -958,6 +959,8 @@ type hostView struct {
 	MentionSource string `json:"mention_source,omitempty"`
 	// Change says what a save with a new token changed (issue #213).
 	Change *tokenChange `json:"change,omitempty"`
+	// Renewal is the token's automatic renewal (GitLab, issue #214).
+	Renewal *renewalView `json:"renewal,omitempty"`
 	// Credentials are used instead of the host's own token for the
 	// repositories their patterns cover (issue #136).
 	Credentials []credentialView `json:"credentials"`
@@ -976,6 +979,8 @@ var hookEvents = map[string][]string{
 type hostStats struct {
 	hosts     map[string]store.HostHookStats     // by "platform:host"
 	endpoints map[string]store.EndpointHookStats // by webhook ID
+	// renewals are the token renewals by token key (issue #214).
+	renewals map[string]store.TokenRenewal
 }
 
 func (a *Admin) viewHost(ctx context.Context, h hosts.Host, stats hostStats) hostView {
@@ -984,7 +989,7 @@ func (a *Admin) viewHost(ctx context.Context, h hosts.Host, stats hostStats) hos
 		Events: hookEvents[h.Platform], Licensed: !h.Enabled || a.Hosts.Active(h)}
 	v.Credentials, v.Failures = []credentialView{}, []failureGroup{}
 	for _, c := range a.Hosts.Credentials(h.ID) {
-		v.Credentials = append(v.Credentials, a.viewCredential(ctx, h, c))
+		v.Credentials = append(v.Credentials, a.viewCredential(ctx, h, c, stats.renewals))
 	}
 	for _, e := range a.Hosts.Endpoints(h.ID) {
 		wv := a.viewWebhook(h.Platform, e)
@@ -999,6 +1004,7 @@ func (a *Admin) viewHost(ctx context.Context, h hosts.Host, stats hostStats) hos
 	if e, ok := a.Hosts.TokenExpiryOf(h.ID); ok {
 		v.TokenExpiry = &e
 	}
+	v.Renewal = a.viewRenewal(h, stats.renewals)
 	if c, ok := a.Hosts.CheckOf(h.ID); ok {
 		v.Check = &c
 	}
@@ -1017,7 +1023,7 @@ func (a *Admin) viewHost(ctx context.Context, h hosts.Host, stats hostStats) hos
 // the last 24 hours (empty on error: they are a hint, not a reason to fail
 // the page).
 func (a *Admin) hookStats(ctx context.Context) hostStats {
-	out := hostStats{hosts: map[string]store.HostHookStats{}, endpoints: map[string]store.EndpointHookStats{}}
+	out := hostStats{hosts: map[string]store.HostHookStats{}, endpoints: map[string]store.EndpointHookStats{}, renewals: a.renewals(ctx)}
 	list, err := a.store.HookStats(ctx)
 	if err != nil {
 		a.logger.Warn("webhook stats unavailable", "error", err)
