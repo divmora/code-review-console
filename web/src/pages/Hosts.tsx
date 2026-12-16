@@ -4,7 +4,7 @@ import { ago, fmtDate, fmtTokenTime } from "../format";
 import type { TokenExpiry } from "../types";
 import { fmtDateTime } from "../format";
 import { Check, Copy, KeyRound, Plug, Plus, Radio, Webhook } from "lucide-react";
-import { del, get, post, put, qs } from "../api";
+import { APIError, del, get, post, put, qs } from "../api";
 import { Empty, errMsg, Field, FormGrid, LockNote, NativeSelect, Note, Panel, SidePanel, StateBadge, Sub, Toolbar, useConfirm, useFeature, useToast } from "../ui";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -27,6 +27,7 @@ type Host = {
   credentials: Cred[];
   // Code host errors in the last week's reviews, by kind (issue #190).
   failures?: FailureGroup[];
+  change?: TokenChange;
 };
 
 // Cred is a credential covering a group or pattern of a host instead of the
@@ -37,7 +38,73 @@ type Cred = {
   secrets: { token: boolean; api_token: boolean };
   token_expiry?: TokenExpiry; check?: HostCheck; mention?: string;
   updated_at: string; updated_by: string;
+  change?: TokenChange;
 };
+
+// TokenChange is what a save with a new token changed (issue #213).
+type TokenChange = { user?: string; previous_user?: string; unchecked?: boolean; message: string };
+
+// useTokenSave sends a save that may bring a new token. The console checks
+// a new token with the code host before it replaces the working one (issue
+// #213): it asks before saving one it couldn't check, or one of another
+// user or that ends earlier. A rejected token is thrown, so the form stays
+// open with the error. null: the admin cancelled.
+function useTokenSave() {
+  const confirm = useConfirm();
+  return async function <T>(send: (extra: { save_anyway?: boolean; confirm?: boolean }) => Promise<T>): Promise<T | null> {
+    const extra: { save_anyway?: boolean; confirm?: boolean } = {};
+    for (;;) {
+      try {
+        return await send(extra);
+      } catch (e) {
+        const d = e instanceof APIError ? e.data : null;
+        if (d?.code === "unreachable" && !extra.save_anyway) {
+          const ok = await confirm({
+            title: "Couldn't check the new token",
+            description: (
+              <>
+                {d.check?.message || d.error} Saving it anyway replaces the current token without knowing whether the new one works. Do it only when the code host can't be reached from the console yet.
+              </>
+            ),
+            action: "Save anyway",
+            danger: true,
+          });
+          if (!ok) return null;
+          extra.save_anyway = true;
+          continue;
+        }
+        if (d?.code === "confirm" && !extra.confirm) {
+          const warnings: string[] = d.warnings || [d.error];
+          const ok = await confirm({
+            title: "Use this token?",
+            description: (
+              <span className="grid gap-2">
+                {warnings.map((w) => (
+                  <span key={w}>{w}</span>
+                ))}
+              </span>
+            ),
+            action: "Save with this token",
+          });
+          if (!ok) return null;
+          extra.confirm = true;
+          continue;
+        }
+        throw e;
+      }
+    }
+  };
+}
+
+// savedMessage is the toast after a save: what a new token changed.
+const savedMessage = (verb: string, name: string, c?: TokenChange) => verb + " " + name + (c?.message ? ": " + c.message : "");
+
+// SaveError shows why a save was refused, next to the form's buttons, so
+// a rejected token doesn't vanish with a toast.
+function SaveError({ err }: { err: string }) {
+  if (!err) return null;
+  return <p className="max-w-3xl text-sm text-destructive">{err}</p>;
+}
 
 // Delivery is one entry of the webhook history (the Webhooks page).
 type Delivery = { id: number; received_at: string; outcome: string; reason: string; auth: string; event: string; kind: string; action: string; project: string };
@@ -304,6 +371,8 @@ function HookRow({ hook, platform, onChanged }: { hook: Hook; platform: Host["pl
 // CredForm adds a credential, or changes one (tokens left blank are kept).
 function CredForm({ host, cred, onSaved, onCancel }: { host: Host; cred?: Cred; onSaved: () => void; onCancel?: () => void }) {
   const toast = useToast();
+  const tokenSave = useTokenSave();
+  const [err, setErr] = useState("");
   const [v, setV] = useState({
     name: cred?.name ?? "", pattern: cred?.pattern ?? "", token: "", email: cred?.settings.email ?? "", apiToken: "",
     bot: cred?.settings.bot_name ?? "", reviewer: cred?.settings.reviewer ?? "",
@@ -314,13 +383,18 @@ function CredForm({ host, cred, onSaved, onCancel }: { host: Host; cred?: Cred; 
     if (host.platform === "bitbucket") body.settings.email = v.email.trim();
     if (v.token.trim()) body.token = v.token.trim();
     if (v.apiToken.trim()) body.api_token = v.apiToken.trim();
-    (cred ? put<Cred>("/admin/api/credentials/" + cred.id, body) : post<Cred>(`/admin/api/hosts/${host.id}/credentials`, body))
+    setErr("");
+    tokenSave((extra) => (cred ? put<Cred>("/admin/api/credentials/" + cred.id, { ...body, ...extra }) : post<Cred>(`/admin/api/hosts/${host.id}/credentials`, { ...body, ...extra })))
       .then((c) => {
-        toast((cred ? "Saved " : "Added ") + (c.name || c.pattern));
+        if (!c) return;
+        toast(savedMessage(cred ? "Saved" : "Added", c.name || c.pattern, c.change), c.change?.unchecked);
         if (!cred) setV({ name: "", pattern: "", token: "", email: "", apiToken: "", bot: "", reviewer: "" });
         onSaved();
       })
-      .catch((e) => toast(errMsg(e), true));
+      .catch((e) => {
+        if (e instanceof APIError && e.data?.code) setErr(errMsg(e));
+        toast(errMsg(e), true);
+      });
   };
   const tokenLabel = host.platform === "gitlab" ? "Group or project access token (api scope)" : host.platform === "github" ? "Token (fine-grained, for this owner)" : "Access token";
   return (
@@ -348,6 +422,7 @@ function CredForm({ host, cred, onSaved, onCancel }: { host: Host; cred?: Cred; 
           <Input value={v.reviewer} placeholder={"default: " + (host.settings.reviewer || "the token's user")} onChange={set("reviewer")} />
         </Field>
       </FormGrid>
+      <SaveError err={err} />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={save}>
           {cred ? "Save credential" : <><Plus /> Add credential</>}
@@ -541,6 +616,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function HostForm({ host, onSaved, onCancel }: { host: Host | null; onSaved: (h: Host) => void; onCancel: () => void }) {
   const toast = useToast();
+  const tokenSave = useTokenSave();
+  const [err, setErr] = useState("");
   const identity = useFeature("hosts");
   const st = host?.settings ?? {};
   const sec = host?.secrets ?? { token: false, app_private_key: false, api_token: false };
@@ -563,12 +640,17 @@ function HostForm({ host, onSaved, onCancel }: { host: Host | null; onSaved: (h:
     else if (dropToken) body.token = "";
     if (v.appKey.trim()) body.app_private_key = v.appKey;
     if (v.apiToken.trim()) body.api_token = v.apiToken.trim();
-    (host ? put<Host>("/admin/api/hosts/" + host.id, body) : post<Host>("/admin/api/hosts", body))
+    setErr("");
+    tokenSave((extra) => (host ? put<Host>("/admin/api/hosts/" + host.id, { ...body, ...extra }) : post<Host>("/admin/api/hosts", { ...body, ...extra })))
       .then((h) => {
-        toast("Saved " + h.name);
+        if (!h) return;
+        toast(savedMessage("Saved", h.name, h.change), h.change?.unchecked);
         onSaved(h);
       })
-      .catch((e) => toast(errMsg(e), true));
+      .catch((e) => {
+        if (e instanceof APIError && e.data?.code) setErr(errMsg(e));
+        toast(errMsg(e), true);
+      });
   };
   return (
     <div className="grid gap-6">
@@ -664,6 +746,7 @@ function HostForm({ host, onSaved, onCancel }: { host: Host | null; onSaved: (h:
           </Field>
         </FormGrid>
       </Section>
+      <SaveError err={err} />
       <div className="flex flex-wrap gap-2">
         <Button onClick={save}>{host ? "Save host" : "Add host"}</Button>
         <Button variant="outline" onClick={onCancel}>
@@ -881,7 +964,7 @@ function TokenExpiryNote({ e }: { e?: TokenExpiry }) {
   return <Sub>Token expires {date}</Sub>;
 }
 
-type HostCheck = { ok: boolean; summary?: string; message?: string; at?: string; user?: string; source?: "test" | "startup" };
+type HostCheck = { ok: boolean; summary?: string; message?: string; at?: string; user?: string; source?: "test" | "startup" | "save" };
 
 // CheckResult is the latest check of a host's credentials (the identity
 // lookup at start and after host changes, or Test): a short status that
@@ -899,7 +982,7 @@ function CheckResult({ t }: { t?: HostCheck & { pending?: boolean } }) {
       {t.at && (
         <Sub title={fmtDateTime(t.at)}>
           checked {ago(t.at)}
-          {t.source === "startup" ? " (at start)" : t.source === "test" ? " (Test)" : ""}
+          {t.source === "startup" ? " (at start)" : t.source === "test" ? " (Test)" : t.source === "save" ? " (on save)" : ""}
         </Sub>
       )}
       {t.message && t.message !== summary && (

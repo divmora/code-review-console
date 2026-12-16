@@ -50,6 +50,24 @@ For each repository the most specific enabled credential is used: for its review
 
 Credentials are part of the licensed console (feature `hosts`). Webhooks are unchanged: a group webhook (or a system hook) delivers events, and the console picks the token by the repository.
 
+## Replacing a token
+
+When a save brings a new token (a host's or a credential's), the console checks it with GitLab before it replaces the working one:
+
+- A token GitLab rejects (wrong paste, revoked, expired), or one without the **api** scope, is not saved: the form stays open with the error and reviews keep using the current token.
+- If GitLab can't be reached from the console, it says so and offers **Save anyway** (for a host set up before the network allows it).
+- It asks for a confirmation when the new token belongs to **another user** than the last successful check (mentions, reviewer requests and approvals follow the token's user), or **ends earlier** than the current one, or within 14 days.
+- After a good save it shows what changed, for example "connected as @review-bot; the token now ends 16 Mar 2027, 00:00 UTC (was 22 Dec 2026, 00:00 UTC)".
+
+To replace a token that is about to expire:
+
+1. Create a **new** token in GitLab (same user or group, role and **api** scope) and copy it.
+2. Paste it into the host (or the credential) and save.
+3. Check one review: trigger it with `@<bot> review` on a merge request, and see it in **Reviews**.
+4. Only then revoke the old token in GitLab.
+
+Don't use GitLab's **Rotate** button for this: it ends the old token at once, before the new one is in the console, so reviews fail until it is saved.
+
 ## CI instead of a server
 
 The free [code-review-bot](https://github.com/divmora/code-review-bot) CLI can run in GitLab CI instead: see its `examples/gitlab-ci.yml`. `CI_JOB_TOKEN` cannot write MR notes, so provide `GITLAB_TOKEN` as a masked CI/CD variable.

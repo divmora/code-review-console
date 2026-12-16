@@ -1174,7 +1174,7 @@ func TestTokenExpiryWarnings(t *testing.T) {
 		}
 	}))
 	defer gl.Close()
-	code, body := e.do(t, "POST", "/admin/api/hosts", csrf, map[string]any{"platform": "gitlab", "name": "Our GitLab", "base_url": gl.URL, "token": "glpat-soon"})
+	code, body := e.do(t, "POST", "/admin/api/hosts", csrf, map[string]any{"platform": "gitlab", "name": "Our GitLab", "base_url": gl.URL, "token": "glpat-soon", "confirm": true})
 	if code != 201 || !bytes.Contains(body, []byte(`"token_expiry":{"expires":"`)) {
 		t.Fatalf("saving a host reads its token's expiry: %d %s", code, body)
 	}
@@ -1281,13 +1281,13 @@ func TestHostSaveNamesChangedSecrets(t *testing.T) {
 	e.idp.as(map[string]any{"sub": "u1", "email": "alice@example.com", "email_verified": true})
 	_ = e.login(t).Body.Close()
 	csrf := e.csrf(t)
-	code, body := e.do(t, "POST", "/admin/api/hosts", csrf, map[string]any{"platform": "gitlab", "base_url": "https://gitlab.audit.example", "token": "glpat-first"})
+	code, body := e.do(t, "POST", "/admin/api/hosts", csrf, map[string]any{"platform": "gitlab", "base_url": "https://gitlab.audit.example", "token": "glpat-first", "save_anyway": true})
 	if code != 201 {
 		t.Fatalf("create: %d %s", code, body)
 	}
 	var hv struct{ ID int64 }
 	_ = json.Unmarshal(body, &hv)
-	if code, body := e.do(t, "PUT", fmt.Sprintf("/admin/api/hosts/%d", hv.ID), csrf, map[string]any{"token": "glpat-second", "enabled": true}); code != 200 {
+	if code, body := e.do(t, "PUT", fmt.Sprintf("/admin/api/hosts/%d", hv.ID), csrf, map[string]any{"token": "glpat-second", "enabled": true, "save_anyway": true}); code != 200 {
 		t.Fatalf("update: %d %s", code, body)
 	}
 	puts, _ := e.st.SearchAudit(context.Background(), store.AuditFilter{Action: "host.put"})
@@ -1341,7 +1341,7 @@ func TestRolesAndApprovals(t *testing.T) {
 	if e.adm.settings().Get(context.Background()).DashboardTitle == "Ops board" {
 		t.Fatal("not applied before approval")
 	}
-	code, body = e.do(t, "POST", "/admin/api/hosts", csrf, map[string]any{"platform": "gitlab", "base_url": "https://gitlab.ops.example", "token": "glpat-operator-secret"})
+	code, body = e.do(t, "POST", "/admin/api/hosts", csrf, map[string]any{"platform": "gitlab", "base_url": "https://gitlab.ops.example", "token": "glpat-operator-secret", "save_anyway": true})
 	if code != 202 {
 		t.Fatalf("an operator's host waits: %d %s", code, body)
 	}
