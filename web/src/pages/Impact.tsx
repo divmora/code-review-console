@@ -22,7 +22,12 @@ type Impact = {
   trend: ImpactPoint[]; top_by_reviews: Count[]; top_by_findings: Count[];
   by_label?: { label: string; prs: number }[];
   outcomes?: Outcomes;
+  // Merge requests merged before their review finished (issue #218).
+  late_merges?: LateMerges;
 };
+
+type LateMergeRepo = { platform: string; host: string; repo: string; prs: number; serious: number };
+type LateMerges = { prs: number; serious: number; repos: LateMergeRepo[] };
 
 // Finding outcomes (issue #179): what became of posted findings whose
 // merge requests closed in the period.
@@ -185,6 +190,53 @@ function LabelSection({ d }: { d: Impact }) {
         </NativeSelect>
       )}
       <Bars rows={shown.map((r) => [cur ? r.label.slice(cur.length + 2) : r.label, r.prs, undefined, reviewsLink(d, { label: r.label })] as [string, number, string?, string?])} />
+    </Section>
+  );
+}
+
+// LateMergeSection: merge requests merged while their review ran, so
+// nobody saw the findings before the merge (issue #218).
+function LateMergeSection({ d, m }: { d: Impact; m: LateMerges }) {
+  return (
+    <Section title="Merged before the review finished"
+      description="Merge requests merged while the bot was still reviewing them: the findings were posted after the merge, and the bot didn't approve. Requiring the bot's commit status before merging prevents it.">
+      {!m.prs ? (
+        <Sub>Nothing in this period.</Sub>
+      ) : (
+        <>
+          <p className="text-sm">
+            <Link to={reviewsLink(d, { ended: "merged" })} className="font-medium underline-offset-2 hover:underline">
+              {fmtNum(m.prs)} merge request{m.prs === 1 ? "" : "s"}
+            </Link>
+            {m.serious > 0 && " · " + fmtNum(m.serious) + " with a major or critical finding nobody saw before the merge"}
+          </p>
+          <Panel>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="pl-4">Repository</TableHead>
+                  <TableHead className="text-right">Merged early</TableHead>
+                  <TableHead className="pr-4 text-right">Major or critical</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {m.repos.map((r) => (
+                  <TableRow key={`${r.platform}|${r.host}|${r.repo}`}>
+                    <TableCell className="pl-4">
+                      <Link to={reviewsLink(d, { host: r.host, repo: r.repo, ended: "merged" })} className="font-medium underline-offset-2 hover:underline">
+                        {r.repo}
+                      </Link>
+                      <Sub>{r.host}</Sub>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{fmtNum(r.prs)}</TableCell>
+                    <TableCell className="pr-4 text-right tabular-nums">{fmtNum(r.serious)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Panel>
+        </>
+      )}
     </Section>
   );
 }
@@ -368,6 +420,7 @@ export default function ImpactPage() {
                 <Section title="Top repositories by findings">
                   <RepoTable rows={d.top_by_findings} unit="Findings" link={(r) => reviewsLink(d, { host: r.host || "", repo: r.repo || "", severity: "any" })} />
                 </Section>
+                {d.late_merges && <LateMergeSection d={d} m={d.late_merges} />}
               </div>
               {d.outcomes && <OutcomeSection d={d} o={d.outcomes} />}
             </>

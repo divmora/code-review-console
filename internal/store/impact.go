@@ -202,6 +202,43 @@ type Impact struct {
 	// Outcomes is what became of posted findings whose merge requests
 	// closed in the period (issue #179).
 	Outcomes OutcomeSummary `json:"outcomes"`
+	// LateMerges are merge requests merged while their review ran
+	// (issue #218): nobody saw the findings before the merge.
+	LateMerges LateMerges `json:"late_merges"`
+}
+
+// LateMerges counts merge requests merged before their review finished.
+type LateMerges struct {
+	// PRs merged before a review of them finished, and Serious those whose
+	// late review had a critical or major finding.
+	PRs     int `json:"prs"`
+	Serious int `json:"serious"`
+	// Repos are the repositories with the most, most first.
+	Repos []LateMergeRepo `json:"repos"`
+}
+
+// LateMergeRepo is a repository's merge requests merged before their
+// review finished.
+type LateMergeRepo struct {
+	Platform string `json:"platform"`
+	Host     string `json:"host"`
+	Repo     string `json:"repo"`
+	PRs      int    `json:"prs"`
+	Serious  int    `json:"serious"`
+}
+
+// maxLateMergeRepos bounds LateMerges.Repos.
+const maxLateMergeRepos = 10
+
+// Serious reports whether a review result has a critical or major
+// finding (not a question).
+func Serious(result json.RawMessage) bool {
+	for _, f := range ReviewFindings(result) {
+		if f.Severity == "critical" || f.Severity == "major" {
+			return true
+		}
+	}
+	return false
 }
 
 // ImpactPoint is one trend bucket.
@@ -357,9 +394,37 @@ type LabelCount struct {
 // maxImpactLabels bounds Impact's labels.
 const maxImpactLabels = 200
 
+// lateMergesSQL adds jobs.ended and late_merges, the merge requests merged
+// while a review of them ran, kept for Impact like the other rollups
+// (migration 30, issue #218). serious: a late review had a critical or
+// major finding. Only merges count; closed merge requests are in jobs.ended.
+const lateMergesSQL = `
+	ALTER TABLE jobs ADD COLUMN ended text NOT NULL DEFAULT '';
+	CREATE INDEX jobs_ended_idx ON jobs (ended, id DESC) WHERE ended <> '';
+	CREATE TABLE late_merges (
+		platform text NOT NULL,
+		host     text NOT NULL,
+		repo     text NOT NULL,
+		number   integer NOT NULL,
+		at       timestamptz NOT NULL,
+		serious  boolean NOT NULL DEFAULT false,
+		PRIMARY KEY (platform, host, repo, number)
+	);
+	CREATE INDEX late_merges_at_idx ON late_merges (at);`
+
 // recordImpact adds a finished review run to the Impact rollups, in the
 // job's insert transaction.
 func recordImpact(ctx context.Context, tx pgx.Tx, j Job) error {
+	if j.Ended == EndedMerged && j.State == "done" {
+		// A merge request merges once: the first late review dates it,
+		// and any late review with a serious finding marks it.
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO late_merges (platform, host, repo, number, at, serious) VALUES ($1, $2, lower($3), $4, $5, $6)
+			ON CONFLICT (platform, host, repo, number) DO UPDATE SET serious = late_merges.serious OR EXCLUDED.serious`,
+			j.Platform, j.Host, j.Repo, j.Number, j.Finished, Serious(j.Result)); err != nil {
+			return err
+		}
+	}
 	if j.Diagram && j.State == "done" {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO pr_diagram_days (day, platform, host, repo, number) VALUES (($1::timestamptz AT TIME ZONE 'UTC')::date, $2, $3, lower($4), $5)
@@ -565,6 +630,9 @@ func (p *Postgres) Impact(ctx context.Context, f ImpactFilter) (*Impact, error) 
 	if out.Outcomes, err = p.outcomes(ctx, f); err != nil {
 		return nil, err
 	}
+	if out.LateMerges, err = p.lateMerges(ctx, f); err != nil {
+		return nil, err
+	}
 
 	if f.Top > 0 {
 		if out.TopByReviews, err = p.topRepos(ctx, `SELECT platform, host, repo, sum(reviews) FROM job_metrics
@@ -618,3 +686,46 @@ func SortedPoints(m map[time.Time]*ImpactPoint) []ImpactPoint {
 
 // SortCounts is sortCounts for the test fake.
 func SortCounts(cs []FindingCount) { sortCounts(cs) }
+
+// lateMerges counts the merge requests merged before their review
+// finished, in the period.
+func (p *Postgres) lateMerges(ctx context.Context, f ImpactFilter) (LateMerges, error) {
+	out := LateMerges{Repos: []LateMergeRepo{}}
+	rows, err := p.pool.Query(ctx, `
+		SELECT platform, host, repo, count(*), count(*) FILTER (WHERE serious) FROM late_merges
+		WHERE at >= $1 AND at < $2 GROUP BY 1, 2, 3 ORDER BY 4 DESC, 5 DESC, 3`, f.From, f.To)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r LateMergeRepo
+		if err := rows.Scan(&r.Platform, &r.Host, &r.Repo, &r.PRs, &r.Serious); err != nil {
+			return out, err
+		}
+		out.PRs += r.PRs
+		out.Serious += r.Serious
+		if len(out.Repos) < maxLateMergeRepos {
+			out.Repos = append(out.Repos, r)
+		}
+	}
+	return out, rows.Err()
+}
+
+// SortLateMergeRepos orders repositories as Impact lists them and keeps
+// the first maxLateMergeRepos (for the test fake).
+func SortLateMergeRepos(rs []LateMergeRepo) []LateMergeRepo {
+	sort.SliceStable(rs, func(i, k int) bool {
+		if rs[i].PRs != rs[k].PRs {
+			return rs[i].PRs > rs[k].PRs
+		}
+		if rs[i].Serious != rs[k].Serious {
+			return rs[i].Serious > rs[k].Serious
+		}
+		return rs[i].Repo < rs[k].Repo
+	})
+	if len(rs) > maxLateMergeRepos {
+		rs = rs[:maxLateMergeRepos]
+	}
+	return rs
+}

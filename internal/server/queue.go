@@ -67,6 +67,9 @@ type Report struct {
 	Labels        []string `json:"labels,omitempty"`
 	LabelsApplied []string `json:"labels_applied,omitempty"`
 	LabelsTokens  int      `json:"labels_tokens,omitempty"`
+	// Ended is "merged" or "closed" when the merge request was merged or
+	// closed while the review ran (see store.Job.Ended).
+	Ended string `json:"ended,omitempty"`
 }
 
 // Record is one job's lifecycle, as shown on the dashboard.

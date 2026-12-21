@@ -531,6 +531,7 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 			s.logger.Info("review not posted: a newer commit was pushed", "pr", ref.String(), "head", res.CurrentHead)
 			return nil
 		}
+		rep.Ended = res.Ended // kept whatever the note says
 		switch {
 		case res.Stale:
 			// Posted, but the head moved before approving: the newer
@@ -543,6 +544,10 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 			rep.Note = "too many files for an automatic review"
 		case res.Partial:
 			rep.Note = "partial review"
+		case res.Ended != "" || res.Approval == "not_needed":
+			// Merged or closed while the review ran (code-review-bot
+			// after 0.14.0, its issue #84): the findings were posted, nothing to approve.
+			s.endedDuringReview(ctx, ref, rep, res.Ended, res.ApprovalReason)
 		case res.Approval == "failed" && approvalSuperseded(tgt.host.Platform, ref.Repo, res.ApprovalReason):
 			// The code host refused to approve the reviewed head because a
 			// newer commit landed: not a failure (issue #188).
@@ -551,6 +556,13 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 				rep.Note += " (" + shortSHA(pr.HeadSHA) + ")"
 			}
 		case res.Approval == "failed":
+			// Older CLIs try to approve a merge request merged during the
+			// review, and GitLab answers 401, which reads like a missing
+			// role (issue #218): look before calling it a failure.
+			if state := endedState(ctx, tgt.client, ref); state != "" {
+				s.endedDuringReview(ctx, ref, rep, state, "")
+				break
+			}
 			rep.Note = "could not approve: " + truncate(res.ApprovalReason, 200)
 		}
 		s.logger.Info("review posted", "pr", ref.String(), "executor", s.exec.Name(), "comments", res.Posted, "files", res.Files,
@@ -567,6 +579,41 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 	}
 	s.updateSaved(job, saved()) // a merge with a waiting review may have changed the options
 	return nil
+}
+
+// endedDuringReview records a review of a merge request that was merged or
+// closed while it ran (state "merged" or "closed"; "" when the CLI said only
+// approval "not_needed", for one already merged when the review started).
+func (s *Server) endedDuringReview(_ context.Context, ref vcs.Ref, rep *Report, state, reason string) {
+	if rep.Approval != "" {
+		rep.Approval = "not_needed"
+	}
+	if state == "" {
+		rep.Note = "approval not needed"
+		if reason != "" {
+			rep.Note += ": " + truncate(reason, 200)
+		}
+		return
+	}
+	rep.Ended = state
+	rep.Note = state + " before the review finished"
+	s.logger.Info("merge request "+state+" during the review", "pr", ref.String())
+}
+
+// endedState is "merged" or "closed" when the merge request is no longer
+// open, "" when it is open or can't be read.
+func endedState(ctx context.Context, c vcs.Client, ref vcs.Ref) string {
+	pr, err := c.GetPR(ctx, ref)
+	if err != nil {
+		return ""
+	}
+	switch pr.State {
+	case vcs.StateMerged:
+		return store.EndedMerged
+	case vcs.StateClosed:
+		return store.EndedClosed
+	}
+	return ""
 }
 
 // reviewKey is the queue key of a pull request's reviews.

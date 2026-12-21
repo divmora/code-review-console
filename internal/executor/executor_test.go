@@ -193,3 +193,17 @@ func TestArgsApproval(t *testing.T) {
 		t.Errorf("approval outcome: %v %+v", err, res)
 	}
 }
+
+// TestParseOutputEnded: code-review-bot (issue #84) says when the merge
+// request was merged or closed while it was reviewed.
+func TestParseOutputEnded(t *testing.T) {
+	for out, want := range map[string]string{
+		`{"reviewed":["a"],"posted":1,"approval":"not_needed","merged_during_review":true}`: "merged",
+		`{"reviewed":["a"],"posted":1,"closed_during_review":true}`:                         "closed",
+		`{"reviewed":["a"],"posted":1}`:                                                     "",
+	} {
+		if res, err := ParseOutput("review", []byte(out)); err != nil || res.Ended != want {
+			t.Errorf("%s: %+v %v", out, res, err)
+		}
+	}
+}

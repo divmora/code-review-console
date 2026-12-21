@@ -82,6 +82,7 @@ func (a *Admin) impact(w http.ResponseWriter, r *http.Request) (impactView, bool
 		counts := im.Outcomes.OutcomeCounts
 		im.Outcomes = store.EmptyOutcomes()
 		im.Outcomes.OutcomeCounts = counts
+		im.LateMerges.Repos = []store.LateMergeRepo{}
 	}
 	return impactView{Range: rng, From: from, To: to, Through: to.AddDate(0, 0, -1).Format(time.DateOnly), Granularity: gran, Licensed: licensed, Impact: *im}, true
 }
@@ -136,6 +137,7 @@ func (a *Admin) apiImpactExport(w http.ResponseWriter, r *http.Request, s *store
 		{"first_reviews", n(v.FirstReviews)}, {"median_time_to_first_review_seconds", strconv.FormatFloat(float64(v.MedianFirstReviewMS)/1000, 'f', 1, 64)},
 		{"scored_reviews", n(v.Scored)}, {"average_quality", avg(v.QualitySum)}, {"average_security", avg(v.SecuritySum)},
 		{"average_maintainability", avg(v.MaintainabilitySum)},
+		{"merged_before_review_finished", n(v.LateMerges.PRs)}, {"merged_before_review_finished_with_major_or_critical", n(v.LateMerges.Serious)},
 	} {
 		row("summary", x[0], x[1])
 	}
@@ -153,6 +155,10 @@ func (a *Admin) apiImpactExport(w http.ResponseWriter, r *http.Request, s *store
 	}
 	for _, rc := range v.TopByFindings {
 		row("top_by_findings", csvSafe(rc.Platform+":"+rc.Host+"/"+rc.Repo), n(rc.Count))
+	}
+	for _, r := range v.LateMerges.Repos {
+		row("merged_before_review_finished_by_repository", csvSafe(r.Platform+":"+r.Host+"/"+r.Repo), n(r.PRs))
+		row("merged_before_review_finished_with_major_or_critical_by_repository", csvSafe(r.Platform+":"+r.Host+"/"+r.Repo), n(r.Serious))
 	}
 	// Finding outcomes (issue #179): counts, then rates per breakdown.
 	o := v.Outcomes
