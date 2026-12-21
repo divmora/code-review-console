@@ -82,6 +82,9 @@ How a renewal runs, because GitLab revokes the old token the moment it issues th
 1. New reviews (and other jobs) that use the token wait, on every replica; reviews already running finish first (at most the job timeout).
 2. The console calls `POST /api/v4/personal_access_tokens/self/rotate` with the end date, saves the new token encrypted, and writes an audit entry (`host.token.renew` or `credential.token.renew`, with the old and new end dates, never the token). The waiting reviews then run with the new token.
 3. Only one replica renews a given token at a time.
+4. Short jobs that don't hold up a renewal (`remember`, finding outcomes) and the lookups made while a webhook is answered (a comment author's role, a discussion's first note) can still meet the old token just as it is revoked. A 401 then is tried again with the new token, so nothing is lost.
+
+**Use the token only in the console.** A renewal revokes the old token at once, and only the console learns the new one. Anything else that uses the same token, such as a `GITLAB_TOKEN` CI/CD variable for the code-review-bot CLI (see below) or a script, gets 401 from the first renewal on. Give those their own token.
 
 The token must be able to rotate itself: a personal, group or project access token with the **api** or **self_rotate** scope, on GitLab 16.10 or later. The host editor says so when the token's scopes can't do it. Hosts that come from the config file (read-only) can't be renewed: the console couldn't write the new token back.
 

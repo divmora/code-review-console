@@ -164,10 +164,11 @@ func (s *Server) authorRole(ctx context.Context, tgt target, ref vcs.Ref, author
 
 // remember handles "@bot remember <text>": the author states the rule.
 func (s *Server) remember(tgt target, ref vcs.Ref, text, author, sourceRef string) error {
+	var saved *store.Learning // kept for a retry after a token renewal (renewSafe)
 	return s.queue.Submit(&Job{
 		Key: "remember:" + sourceRef, Label: "remember " + ref.String(), Meta: meta(ref, "remember", "command"),
 		Hold: s.tokenHold(ref.Platform, ref.Host, tgt.host.ID, ref.Repo),
-		Run: func(ctx context.Context, rep *Report) error {
+		Run: s.renewSafe(ref.Platform, ref.Host, tgt.host.ID, ref.Repo, func(ctx context.Context, rep *Report) error {
 			tgt := s.current(tgt, ref.Repo)
 			if !s.lic().Has(license.Learnings) {
 				return tgt.client.PostComment(ctx, &vcs.PR{Ref: ref}, "Team learnings are part of the licensed Divmora console; this console has no license for them, so nothing was saved.")
@@ -175,19 +176,24 @@ func (s *Server) remember(tgt target, ref vcs.Ref, text, author, sourceRef strin
 			if strings.TrimSpace(text) == "" {
 				return tgt.client.PostComment(ctx, &vcs.PR{Ref: ref}, "Tell me what to remember: `@"+tgt.botName+" remember <a rule for future reviews>`.")
 			}
-			l, err := s.saveLearning(ctx, tgt, ref, text, "", "command", webURL(ref), author, sourceRef)
-			if errors.Is(err, store.ErrDuplicate) {
-				return nil
-			}
-			if err != nil {
-				return err
+			l := saved
+			if l == nil {
+				var err error
+				l, err = s.saveLearning(ctx, tgt, ref, text, "", "command", webURL(ref), author, sourceRef)
+				if errors.Is(err, store.ErrDuplicate) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				saved = l
 			}
 			note := "📝 Noted for future reviews of `" + ref.Repo + "`: " + l.Text
 			if l.Status == store.LearningPending {
 				note += "\n\n_It applies once an admin approves it in the console._"
 			}
 			return tgt.client.PostComment(ctx, &vcs.PR{Ref: ref}, note)
-		},
+		}),
 	})
 }
 
@@ -268,7 +274,33 @@ type parentComment struct {
 	Path   string
 }
 
+// hostGET reads rawURL with the target's token. A GitLab 401 while the
+// token is being renewed, or just after, is tried once more with the new
+// token (see renewretry.go): these calls run as webhooks are answered, and
+// a renewal doesn't wait for them.
 func (s *Server) hostGET(ctx context.Context, h hosts.Host, tgt target, rawURL string, out any) error {
+	start := time.Now()
+	err := s.hostGETOnce(ctx, h, tgt, "", rawURL, out)
+	if h.Platform != hosts.GitLab || !unauthorized(err) {
+		return err
+	}
+	wait := 10 * time.Second
+	if d, ok := ctx.Deadline(); ok {
+		wait = min(wait, time.Until(d)-time.Second)
+	}
+	if wait <= 0 || !s.renewedSince(ctx, hosts.TokenKey(h), start, wait) {
+		return err
+	}
+	fresh, ferr := s.renewalHost(h.ID, h.Credential)
+	if ferr != nil || fresh.Token == "" {
+		return err
+	}
+	return s.hostGETOnce(ctx, h, tgt, fresh.Token, rawURL, out)
+}
+
+// hostGETOnce is one hostGET request; gitlabToken, when set, replaces the
+// target's GitLab token.
+func (s *Server) hostGETOnce(ctx context.Context, h hosts.Host, tgt target, gitlabToken, rawURL string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
 	if err != nil {
 		return err
@@ -279,7 +311,7 @@ func (s *Server) hostGET(ctx context.Context, h hosts.Host, tgt target, rawURL s
 	}
 	switch h.Platform {
 	case hosts.GitLab:
-		req.Header.Set("PRIVATE-TOKEN", env["GITLAB_TOKEN"])
+		req.Header.Set("PRIVATE-TOKEN", firstNonEmpty(gitlabToken, env["GITLAB_TOKEN"]))
 	case hosts.GitHub:
 		req.Header.Set("Authorization", "Bearer "+env["GITHUB_TOKEN"])
 		req.Header.Set("Accept", "application/vnd.github+json")
@@ -296,7 +328,8 @@ func (s *Server) hostGET(ctx context.Context, h hosts.Host, tgt target, rawURL s
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s", req.URL.Path, resp.Status)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return &vcs.HTTPError{Host: h.Platform, Method: "GET", Path: req.URL.Path, Status: resp.StatusCode, Body: string(body)}
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out)
 }

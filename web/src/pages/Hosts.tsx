@@ -980,6 +980,11 @@ function RenewFields({ value, onChange, blocker }: { value: Renew; onChange: (r:
         Before the token's end date the console asks GitLab for a new one (the token rotates itself, so it needs the <code>api</code> or <code>self_rotate</code> scope) and saves it. GitLab
         revokes the old token at once, so new reviews wait while running ones finish. Every renewal is in the audit log.
       </Sub>
+      {value.auto && (
+        <Sub className="text-warning">
+          Use this token only in the console. Anything else that uses it, such as a GitLab CI variable for the code-review-bot CLI or a script, stops working at the first renewal.
+        </Sub>
+      )}
       {blocker && <Sub className="text-warning">{blocker}</Sub>}
       {value.auto && (
         <FormGrid className="lg:grid-cols-2">
@@ -1025,7 +1030,7 @@ function RenewNow({ path, name, r, onDone }: { path: string; name: string; r?: R
   const renew = async () => {
     const ok = await confirm({
       title: "Renew the token of " + name + "?",
-      description: "GitLab issues a new token and revokes this one at once. New reviews with it wait and running ones finish first, then the console saves the new token. Use it also after a suspected leak.",
+      description: "GitLab issues a new token and revokes this one at once. New reviews with it wait and running ones finish first, then the console saves the new token. Anything outside the console that uses this token (a CI variable, a script) stops working. Use it also after a suspected leak.",
       action: "Renew now",
     });
     if (!ok) return;
