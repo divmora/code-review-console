@@ -36,7 +36,22 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
-- **v0.13.0, which the console image bundles,** re-reads the merge request's head just before
+- **v0.14.0, which the console image bundles,** adds settings that cut model cost (code-review-bot issue #86):
+  - Settings → Review engine → **Prompt layout** (`review.prompt_layout`: `auto`, `shared` or
+    `per_step`). `shared` puts the pull request and its diff first in the review and verification
+    prompts, so a model that caches prompts reads them back instead of writing them again; `auto`
+    (the CLI's default) does that for models that cache prompts.
+  - Models → **Reasoning effort** (`reasoning_effort`: `none`, `low`, `medium`, `high`, `xhigh` or
+    `max`). Kimi K3/K3.1 on Bedrock reason at `max` unless told otherwise; `low` kept the review eval's
+    recall and precision and cut its cost by 56%.
+  - Models → **Prompt cache points** (`prompt_cache`: `off`, `system` or `auto`, Bedrock) and
+    **Extra request fields** (`request_fields`: Bedrock `additionalModelRequestFields`, or the top
+    level of an OpenAI-compatible request).
+  - a review's details show the prompt layout used and the prompt-cache tokens read and written per
+    model call.
+
+  The admin panel refuses these settings while the Executor runs an older release.
+- **v0.13.0** re-reads the merge request's head just before
   posting. When a newer commit landed during the review it posts nothing and sets the reviewed
   commit's status to canceled; Reviews shows the run as superseded (skipped), its details keep the
   findings, and Impact doesn't count them. When the push lands after the comments went out, the
@@ -303,7 +318,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.13.0 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.14.0 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }

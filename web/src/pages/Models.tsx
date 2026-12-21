@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type Config = Record<string, unknown>;
@@ -30,14 +31,22 @@ const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String
 const formKeys = ["provider", "model", "api_key_env", "base_url", "region", "timeout"] as const;
 // Whole-number fields; empty removes the key (the CLI's default).
 const numKeys = ["max_tokens", "max_tokens_cap"] as const;
-type Form = Record<(typeof formKeys)[number] | (typeof numKeys)[number], string> & { name: string };
+// Choice fields; empty removes the key (the CLI's default). code-review-bot 0.14.0.
+const choiceKeys = ["prompt_cache", "reasoning_effort"] as const;
+type Form = Record<(typeof formKeys)[number] | (typeof numKeys)[number] | (typeof choiceKeys)[number], string> & { name: string; request_fields: string };
+const efforts = ["none", "low", "medium", "high", "xhigh", "max"];
+// Providers that send reasoning_effort and request_fields: Bedrock and the
+// OpenAI-compatible ones. Anthropic and Gemini ignore both.
+const takesExtra = (p: string) => p !== "anthropic" && p !== "gemini";
+const fieldsText = (v: unknown) => (v && typeof v === "object" && Object.keys(v).length ? JSON.stringify(v, null, 2) : "");
 
 function ProfileForm({ profile, providers, onSaved, onCancel }: { profile: Profile | null; providers: string[]; onSaved: (v: View) => void; onCancel: () => void }) {
   const toast = useToast();
   const init = (): Form => {
     const c = profile?.config ?? {};
     return { name: profile?.name ?? "", provider: str(c.provider) || "anthropic", model: str(c.model), api_key_env: str(c.api_key_env), base_url: str(c.base_url), region: str(c.region), timeout: str(c.timeout),
-      max_tokens: str(c.max_tokens), max_tokens_cap: str(c.max_tokens_cap) };
+      max_tokens: str(c.max_tokens), max_tokens_cap: str(c.max_tokens_cap), prompt_cache: str(c.prompt_cache), reasoning_effort: str(c.reasoning_effort),
+      request_fields: fieldsText(c.request_fields) };
   };
   const [f, setF] = useState<Form>(init);
   const [busy, setBusy] = useState(false);
@@ -49,6 +58,26 @@ function ProfileForm({ profile, providers, onSaved, onCancel }: { profile: Profi
       const n = f[k].trim();
       if (n === "") delete cfg[k];
       else cfg[k] = Number(n);
+    }
+    for (const k of choiceKeys) {
+      if (f[k] === "") delete cfg[k];
+      else cfg[k] = f[k];
+    }
+    const rf = f.request_fields.trim();
+    if (rf === "") delete cfg.request_fields;
+    else {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rf);
+      } catch {
+        toast("Extra request fields: not valid JSON", true);
+        return;
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        toast('Extra request fields: want a JSON object, such as {"top_k": 40}', true);
+        return;
+      }
+      cfg.request_fields = parsed;
     }
     setBusy(true);
     try {
@@ -97,6 +126,29 @@ function ProfileForm({ profile, providers, onSaved, onCancel }: { profile: Profi
         <Field label="Output tokens on retry, up to (optional)" hint={<Sub>max_tokens_cap: an answer cut off at its limit is asked again with twice the limit, up to this. Empty: twice the output tokens; the same number turns retries off. Needs code-review-bot 0.10.0 or later.</Sub>}>
           <Input type="number" min={1} value={f.max_tokens_cap} onChange={set("max_tokens_cap")} placeholder="2 × output tokens" />
         </Field>
+        {takesExtra(f.provider) && (
+          <Field label="Reasoning effort (optional)" hint={<Sub>reasoning_effort: how much a reasoning model thinks before it answers. Most of its output can be hidden reasoning the review never sees, billed as output. Kimi K3/K3.1 on Bedrock default to max; low kept the review eval's recall and cut its cost by about half. None is not recommended for them. Needs code-review-bot 0.14.0 or later.</Sub>}>
+            <NativeSelect value={f.reasoning_effort} onChange={set("reasoning_effort")}>
+              <option value="">Provider default</option>
+              {efforts.map((e) => <option key={e} value={e}>{e}</option>)}
+            </NativeSelect>
+          </Field>
+        )}
+        {f.provider === "bedrock" && (
+          <Field label="Prompt cache points (optional)" hint={<Sub>prompt_cache: where a cache point goes, so only the repeated part of the prompt is written to Bedrock's prompt cache. Auto sends it to Amazon Nova and Claude only; other models reject it, and some (Kimi K3.1) cache the whole prompt on their own. Needs code-review-bot 0.14.0 or later.</Sub>}>
+            <NativeSelect value={f.prompt_cache} onChange={set("prompt_cache")}>
+              <option value="">CLI default (auto)</option>
+              <option value="auto">Auto: Nova and Claude only</option>
+              <option value="system">After the system prompt, for any model</option>
+              <option value="off">Off</option>
+            </NativeSelect>
+          </Field>
+        )}
+        {takesExtra(f.provider) && (
+          <Field label="Extra request fields (optional, JSON)" className="lg:col-span-2" hint={<Sub>request_fields: other provider-specific options, sent as Bedrock's additionalModelRequestFields or at the top level of an OpenAI-compatible request. They override the reasoning effort when both set it. Don't put secrets here. Needs code-review-bot 0.14.0 or later.</Sub>}>
+            <Textarea rows={3} spellCheck={false} className="font-mono text-xs" value={f.request_fields} onChange={set("request_fields")} placeholder='{"top_k": 40}' />
+          </Field>
+        )}
       </FormGrid>
       <div className="flex gap-2">
         <Button onClick={save} disabled={busy || !f.name.trim() || !f.model.trim()}>{profile ? "Save profile" : "Add profile"}</Button>
@@ -248,6 +300,7 @@ export default function Models() {
                     <code className="text-xs">{str(p.config.provider)}:{str(p.config.model)}</code>
                     {!!p.config.base_url && <Sub>{str(p.config.base_url)}</Sub>}
                     {!!p.config.region && <Sub>{str(p.config.region)}</Sub>}
+                    {!!p.config.reasoning_effort && <Sub>reasoning effort {str(p.config.reasoning_effort)}</Sub>}
                   </TableCell>
                   <TableCell className="align-top"><KeyState p={p} /></TableCell>
                   <TableCell className="pr-4 text-right align-top">

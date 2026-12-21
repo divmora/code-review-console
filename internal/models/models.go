@@ -8,11 +8,13 @@ package models
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -381,6 +383,9 @@ func Validate(name string, m config.ModelProfile) error {
 	if okTok && okCap && capTok < maxTok {
 		return fmt.Errorf("max_tokens_cap %d is below max_tokens %d: set it to max_tokens to turn retries off", capTok, maxTok)
 	}
+	if err := checkCostKeys(m); err != nil {
+		return err
+	}
 	if _, ok := m["headers"]; ok {
 		return errors.New("headers are not supported in the console (they could hold secrets): use the config file for this profile")
 	}
@@ -391,6 +396,50 @@ func Validate(name string, m config.ModelProfile) error {
 		}
 	} else if provider == "azure" || provider == "openai-compatible" {
 		return fmt.Errorf("the %s provider needs base_url", provider)
+	}
+	return nil
+}
+
+// ReasoningEfforts are the values code-review-bot takes for a profile's
+// reasoning_effort. Bedrock ignores values it doesn't know, so the CLI
+// checks them, and so does the console before saving.
+var ReasoningEfforts = []string{"none", "low", "medium", "high", "xhigh", "max"}
+
+// maxRequestFields bounds request_fields: a handful of provider options,
+// not a request body.
+const maxRequestFields = 4096
+
+// checkCostKeys checks the keys of code-review-bot issue #86 (0.14.0):
+// prompt_cache, reasoning_effort and request_fields.
+func checkCostKeys(m config.ModelProfile) error {
+	if v, ok := m["prompt_cache"]; ok {
+		switch v {
+		case "off", "system", "auto":
+		default:
+			return fmt.Errorf("prompt_cache %v: want off, system or auto", v)
+		}
+	}
+	if v, ok := m["reasoning_effort"]; ok {
+		s, _ := v.(string)
+		if !slices.Contains(ReasoningEfforts, s) {
+			return fmt.Errorf("reasoning_effort %v: want one of %s", v, strings.Join(ReasoningEfforts, ", "))
+		}
+	}
+	if v, ok := m["request_fields"]; ok {
+		f, isMap := v.(map[string]any)
+		if !isMap {
+			return errors.New("request_fields: want an object of provider request fields, such as {\"top_k\": 40}")
+		}
+		for k := range f {
+			if strings.TrimSpace(k) == "" {
+				return errors.New("request_fields: a field has no name")
+			}
+		}
+		if b, err := json.Marshal(f); err != nil {
+			return fmt.Errorf("request_fields: %w", err)
+		} else if len(b) > maxRequestFields {
+			return fmt.Errorf("request_fields: %d bytes, more than %d: keep it to a few provider options", len(b), maxRequestFields)
+		}
 	}
 	return nil
 }
@@ -427,6 +476,9 @@ func (s *Service) Put(ctx context.Context, name string, m config.ModelProfile, a
 				continue // unset
 			}
 			v = str
+		}
+		if mp, ok := v.(map[string]any); ok && len(mp) == 0 {
+			continue // request_fields: {}
 		}
 		if v != nil {
 			clean[k] = v

@@ -47,6 +47,12 @@ const CrossFileCLIVersion = SecurityScoreCLIVersion
 // max_tokens, up to a model profile's max_tokens_cap.
 const MaxTokensCapCLIVersion = SecurityScoreCLIVersion
 
+// PromptCachingCLIVersion is the first CLI with the prompt-cost settings of
+// code-review-bot issue #86: review.prompt_layout and a model profile's
+// prompt_cache, reasoning_effort and request_fields. Older releases ignore
+// them in reviews but fail "console check-config".
+const PromptCachingCLIVersion = "0.14.0"
+
 // CLIAtLeast reports whether v is at least min. known is false for
 // versions that are not a release (development builds, latest, digests).
 func CLIAtLeast(v, min string) (ok, known bool) {

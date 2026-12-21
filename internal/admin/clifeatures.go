@@ -10,22 +10,34 @@ import (
 )
 
 // checkEngineCLI refuses review engine settings that need a newer CLI:
-// cross-file context (review.cross_file) needs 0.10.0. Older releases
-// ignore the key in reviews but fail "console check-config".
+// cross-file context (review.cross_file) needs 0.10.0, the prompt layout
+// (review.prompt_layout) 0.14.0. Older releases ignore the keys in reviews
+// but fail "console check-config".
 func (a *Admin) checkEngineCLI(ctx context.Context, e tuning.Engine) error {
-	if e.CrossFile.Empty() {
-		return nil
+	var need []cliNeed
+	if !e.CrossFile.Empty() {
+		need = append(need, cliNeed{"cross-file context", config.CrossFileCLIVersion})
 	}
-	return a.requireCLI(ctx, cliNeed{"cross-file context", config.CrossFileCLIVersion})
+	if e.PromptLayout != "" {
+		need = append(need, cliNeed{"prompt_layout", config.PromptCachingCLIVersion})
+	}
+	return a.requireCLI(ctx, need...)
 }
 
-// checkModelCLI refuses a model profile's max_tokens_cap (0.10.0) while
-// the Executor runs an older release.
+// checkModelCLI refuses model profile keys while the Executor runs a
+// release older than the one that takes them: max_tokens_cap (0.10.0),
+// prompt_cache, reasoning_effort and request_fields (0.14.0).
 func (a *Admin) checkModelCLI(ctx context.Context, m config.ModelProfile) error {
-	if _, ok := m["max_tokens_cap"]; !ok {
-		return nil
+	var need []cliNeed
+	if _, ok := m["max_tokens_cap"]; ok {
+		need = append(need, cliNeed{"max_tokens_cap", config.MaxTokensCapCLIVersion})
 	}
-	return a.requireCLI(ctx, cliNeed{"max_tokens_cap", config.MaxTokensCapCLIVersion})
+	for _, k := range []string{"prompt_cache", "reasoning_effort", "request_fields"} {
+		if _, ok := m[k]; ok {
+			need = append(need, cliNeed{k, config.PromptCachingCLIVersion})
+		}
+	}
+	return a.requireCLI(ctx, need...)
 }
 
 // checkCLIFeatures refuses review settings the Executor's code-review-bot

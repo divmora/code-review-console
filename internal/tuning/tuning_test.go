@@ -133,6 +133,7 @@ func TestValidate(t *testing.T) {
 		"bad env":       {func(s *Settings) { s.ExtraEnv = []string{"lower"} }, "environment variable"},
 		"passes":        {func(s *Settings) { s.Engine.Passes = 4 }, "passes"},
 		"can drop":      {func(s *Settings) { s.Engine.VerifyCanDrop = "some" }, "verify can drop"},
+		"prompt layout": {func(s *Settings) { s.Engine.PromptLayout = "cached" }, "prompt layout"},
 		"verify model":  {func(s *Settings) { s.Engine.VerifyModel = "nope" }, "not a model profile"},
 		"repo file":     {func(s *Settings) { s.Engine.RepoConfigFile = "../x" }, "inside the repository"},
 		"defaults keys": {func(s *Settings) { s.Engine.Defaults = map[string]any{"bogus": 1} }, "not a repository setting"},
