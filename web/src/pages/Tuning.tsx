@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 type Engine = {
   concurrency?: number; batch_tokens?: number; max_files?: number; full_file_max_lines?: number; context_lines?: number; passes?: number;
   verify?: boolean | null; verify_model?: string; verify_can_drop?: string; verify_can_add?: boolean; repo_config_file?: string;
+  prompt_layout?: string;
   defaults?: Record<string, unknown>;
   cross_file?: { enabled?: boolean | null; max_symbols?: number; max_call_sites?: number; max_tokens?: number } | null;
 };
@@ -185,6 +186,14 @@ export default function Tuning() {
             <NativeSelect value={String(!!v.engine.verify_can_add)} onChange={(e) => eng("verify_can_add")(e.target.value === "true")}>
               <option value="false">No</option>
               <option value="true">Yes</option>
+            </NativeSelect>
+          </Field>
+          <Field label="Prompt layout" hint={<Sub>Shared puts the pull request and its diff first in the review and verification prompts, so a model that caches prompts reads them back instead of paying for them again; verification then runs once per batch. Auto uses it for models that cache prompts. Needs code-review-bot 0.14.0 or later.</Sub>}>
+            <NativeSelect value={v.engine.prompt_layout || ""} onChange={(e) => eng("prompt_layout")(e.target.value)}>
+              <option value="">CLI default (auto)</option>
+              <option value="auto">Auto: shared for models that cache prompts</option>
+              <option value="shared">Shared: the diff first in every step</option>
+              <option value="per_step">Per step: each step its own prompt</option>
             </NativeSelect>
           </Field>
           <Field label="Repository config file">

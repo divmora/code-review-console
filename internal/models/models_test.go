@@ -150,6 +150,13 @@ func TestValidate(t *testing.T) {
 		"cap zero":     {"x", config.ModelProfile{"provider": "openai", "model": "m", "max_tokens_cap": 0.0}, "max_tokens_cap"},
 		"cap fraction": {"x", config.ModelProfile{"provider": "openai", "model": "m", "max_tokens_cap": 1.5}, "whole number"},
 		"cap string":   {"x", config.ModelProfile{"provider": "openai", "model": "m", "max_tokens_cap": "lots"}, "whole number"},
+		// code-review-bot issue #86 keys.
+		"prompt cache":     {"x", config.ModelProfile{"provider": "bedrock", "model": "m", "prompt_cache": "always"}, "prompt_cache"},
+		"effort":           {"x", config.ModelProfile{"provider": "bedrock", "model": "m", "reasoning_effort": "minimal"}, "reasoning_effort"},
+		"effort number":    {"x", config.ModelProfile{"provider": "bedrock", "model": "m", "reasoning_effort": 1.0}, "reasoning_effort"},
+		"fields not map":   {"x", config.ModelProfile{"provider": "bedrock", "model": "m", "request_fields": "top_k=40"}, "request_fields"},
+		"fields no name":   {"x", config.ModelProfile{"provider": "bedrock", "model": "m", "request_fields": map[string]any{" ": 1.0}}, "no name"},
+		"fields too large": {"x", config.ModelProfile{"provider": "bedrock", "model": "m", "request_fields": map[string]any{"x": strings.Repeat("a", 5000)}}, "bytes"},
 	} {
 		err := s.Put(ctx, c.name, c.m, "a@x")
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -160,10 +167,20 @@ func TestValidate(t *testing.T) {
 	for _, m := range []config.ModelProfile{
 		{"provider": "openai", "model": "m", "max_tokens": 8192.0, "max_tokens_cap": 16384.0},
 		{"provider": "openai", "model": "m", "max_tokens": 8192, "max_tokens_cap": 8192},
+		{"provider": "bedrock", "model": "m", "prompt_cache": "off", "reasoning_effort": "low", "request_fields": map[string]any{"top_k": 40.0, "thinking": map[string]any{"type": "enabled"}}},
 	} {
 		if err := Validate("ok", m); err != nil {
 			t.Errorf("%v: %v", m, err)
 		}
+	}
+	// An empty request_fields from the form is dropped, not saved.
+	if err := s.Put(ctx, "empty-fields", config.ModelProfile{"provider": "bedrock", "model": "m", "request_fields": map[string]any{}}, "a@x"); err != nil {
+		t.Fatal(err)
+	}
+	if all, _, _, err := s.Effective(ctx); err != nil {
+		t.Fatal(err)
+	} else if _, ok := all["empty-fields"]["request_fields"]; ok {
+		t.Errorf("empty request_fields kept: %v", all["empty-fields"])
 	}
 	for name, c := range map[string]Choice{
 		"no default":    {},

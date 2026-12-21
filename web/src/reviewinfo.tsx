@@ -4,7 +4,8 @@ import { fmtNum } from "./format";
 // score rests on, the findings by severity, the cross-file context used,
 // answers cut off at max_tokens, and every model call. 0.12.1 adds
 // cross_checked: "X is missing" findings that another changed file answers,
-// posted as questions. Older results have
+// posted as questions. 0.14.0 adds prompt-cache tokens per call
+// (cache_read_tokens, cache_write_tokens) and prompt_layout. Older results have
 // none of it, and the sections are left out.
 
 type ScoreBasis = {
@@ -13,7 +14,7 @@ type ScoreBasis = {
 };
 type LLMCall = {
   step: string; model: string; stop_reason?: string; input_tokens?: number; output_tokens?: number;
-  truncated_retries?: number; error?: string;
+  truncated_retries?: number; error?: string; cache_read_tokens?: number; cache_write_tokens?: number;
 };
 type CrossFile = { source?: string; symbols: number; call_sites: number; definitions: number; note?: string };
 
@@ -61,7 +62,10 @@ export function RunInfo({ r }: { r: any }) {
   const calls: LLMCall[] = r?.llm_calls ?? [];
   const cf: CrossFile | undefined = r?.cross_file;
   const crossChecked: number = r?.cross_checked ?? 0;
-  if (!truncated.length && !calls.length && !cf && !crossChecked) return null;
+  const layout: string = r?.prompt_layout ?? "";
+  const cached = calls.some((c) => c.cache_read_tokens || c.cache_write_tokens);
+  const sum = (k: "cache_read_tokens" | "cache_write_tokens") => calls.reduce((n, c) => n + (c[k] ?? 0), 0);
+  if (!truncated.length && !calls.length && !cf && !crossChecked && !layout) return null;
   return (
     <div className="grid gap-2 text-xs text-muted-foreground">
       {cf && (
@@ -69,6 +73,13 @@ export function RunInfo({ r }: { r: any }) {
           Cross-file context{cf.source ? " (" + cf.source + ")" : ""}:{" "}
           {cf.symbols ? `${cf.symbols} symbols · ${cf.call_sites} call sites · ${cf.definitions} definitions` : "none"}
           {cf.note ? " — " + cf.note : ""}
+        </p>
+      )}
+      {(layout || cached) && (
+        <p>
+          {layout && <>Prompt layout: {layout === "shared" ? "shared (the diff first in every step)" : layout === "per_step" ? "per step" : layout}</>}
+          {layout && cached && " · "}
+          {cached && <>Prompt cache: {fmtNum(sum("cache_read_tokens"))} tokens read, {fmtNum(sum("cache_write_tokens"))} written</>}
         </p>
       )}
       {crossChecked > 0 && (
@@ -93,7 +104,8 @@ export function RunInfo({ r }: { r: any }) {
             <thead>
               <tr className="text-foreground">
                 <th className="pr-2 font-medium">Step</th><th className="pr-2 font-medium">Model</th><th className="pr-2 font-medium">Stop</th>
-                <th className="pr-2 text-right font-medium">In</th><th className="pr-2 text-right font-medium">Out</th><th className="font-medium">Note</th>
+                <th className="pr-2 text-right font-medium">In</th>{cached && <><th className="pr-2 text-right font-medium">Cache read</th><th className="pr-2 text-right font-medium">Cache write</th></>}
+                <th className="pr-2 text-right font-medium">Out</th><th className="font-medium">Note</th>
               </tr>
             </thead>
             <tbody>
@@ -103,6 +115,12 @@ export function RunInfo({ r }: { r: any }) {
                   <td className="pr-2 break-all">{c.model}</td>
                   <td className="pr-2">{c.stop_reason || "—"}</td>
                   <td className="pr-2 text-right tabular-nums">{c.input_tokens ? fmtNum(c.input_tokens) : "—"}</td>
+                  {cached && (
+                    <>
+                      <td className="pr-2 text-right tabular-nums">{c.cache_read_tokens ? fmtNum(c.cache_read_tokens) : "—"}</td>
+                      <td className="pr-2 text-right tabular-nums">{c.cache_write_tokens ? fmtNum(c.cache_write_tokens) : "—"}</td>
+                    </>
+                  )}
                   <td className="pr-2 text-right tabular-nums">{c.output_tokens ? fmtNum(c.output_tokens) : "—"}</td>
                   <td className={c.error ? "text-destructive" : ""}>
                     {[c.truncated_retries ? `retried ${c.truncated_retries}× with a higher limit` : "", c.error || ""].filter(Boolean).join(" · ")}

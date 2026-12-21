@@ -156,8 +156,13 @@ type Engine struct {
 	// CrossFile is review.cross_file (code-review-bot 0.10.0): call sites
 	// and definitions from other files, found with git grep in a checkout
 	// of the PR. Nil: the CLI's default.
-	CrossFile *CrossFile     `json:"cross_file,omitempty" yaml:"cross_file,omitempty"`
-	Defaults  map[string]any `json:"defaults,omitempty" yaml:"defaults,omitempty"`
+	CrossFile *CrossFile `json:"cross_file,omitempty" yaml:"cross_file,omitempty"`
+	// PromptLayout is review.prompt_layout (code-review-bot 0.14.0): auto,
+	// shared or per_step. shared puts the PR and diff first in the review
+	// and verification prompts so a model that caches prompts reads them
+	// back instead of writing them again. Empty: the CLI's default (auto).
+	PromptLayout string         `json:"prompt_layout,omitempty" yaml:"prompt_layout,omitempty"`
+	Defaults     map[string]any `json:"defaults,omitempty" yaml:"defaults,omitempty"`
 }
 
 // CrossFile is the CLI's review.cross_file (zero values: its defaults).
@@ -184,7 +189,7 @@ func (e Engine) Map() map[string]any {
 // engineKeys are the review: keys the CLI knows; defaultKeys the keys of
 // review.defaults (a repository config).
 var (
-	engineKeys  = []string{"concurrency", "batch_tokens", "max_files", "full_file_max_lines", "context_lines", "passes", "verify", "verify_model", "verify_can_drop", "verify_can_add", "repo_config_file", "cross_file", "defaults"}
+	engineKeys  = []string{"concurrency", "batch_tokens", "max_files", "full_file_max_lines", "context_lines", "passes", "verify", "verify_model", "verify_can_drop", "verify_can_add", "repo_config_file", "cross_file", "prompt_layout", "defaults"}
 	defaultKeys = map[string]bool{
 		"profile": true, "learnings": true, "instructions": true, "path_instructions": true, "path_filters": true,
 		"max_comments": true, "min_severity": true, "language": true, "poem": true, "auto_review": true, "guidelines": true,
@@ -417,6 +422,11 @@ func (e Engine) Validate(profiles map[string]bool) error {
 	default:
 		return fmt.Errorf("verify can drop %q: want confident, minor or all", e.VerifyCanDrop)
 	}
+	switch e.PromptLayout {
+	case "", "auto", "shared", "per_step":
+	default:
+		return fmt.Errorf("prompt layout %q: want auto, shared or per_step", e.PromptLayout)
+	}
 	if e.VerifyModel != "" && !profiles[e.VerifyModel] && !strings.Contains(e.VerifyModel, ":") {
 		return fmt.Errorf("verify model %q is not a model profile (or provider:model)", e.VerifyModel)
 	}
@@ -618,6 +628,7 @@ func clean(s Settings) Settings {
 	s.ExtraEnv = env
 	e := &s.Engine
 	e.VerifyModel, e.VerifyCanDrop, e.RepoConfigFile = strings.TrimSpace(e.VerifyModel), strings.TrimSpace(e.VerifyCanDrop), strings.TrimSpace(e.RepoConfigFile)
+	e.PromptLayout = strings.TrimSpace(e.PromptLayout)
 	if len(e.Defaults) == 0 {
 		e.Defaults = nil
 	}
