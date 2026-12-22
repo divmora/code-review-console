@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Plus, Tags, X } from "lucide-react";
 import { get, post } from "./api";
 import type { Labels, Repo } from "./types";
-import { errMsg, Field, FormGrid, NativeSelect, Sub } from "./ui";
+import { errMsg, Field, FormGrid, NativeSelect, Sub, Tri } from "./ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -88,7 +88,15 @@ export function labelsOf(f: LabelForm): Labels | undefined {
   return Object.keys(l).length ? l : undefined;
 }
 
-export function LabelFields({ value, onChange, repo }: { value: LabelForm; onChange: (f: LabelForm) => void; repo?: RepoRef }) {
+type LabelFieldsProps = {
+  value: LabelForm;
+  onChange: (f: LabelForm) => void;
+  issues: boolean | null; // label issues too (null: inherit)
+  onIssues: (v: boolean | null) => void;
+  repo?: RepoRef;
+};
+
+export function LabelFields({ value, onChange, issues, onIssues, repo }: LabelFieldsProps) {
   const set = (k: Exclude<keyof LabelForm, "require">) => (v: string) => onChange({ ...value, [k]: v });
   const allow = parsePatterns(value.allow);
   const so = parsePatterns(value.suggestOnly);
@@ -115,6 +123,14 @@ export function LabelFields({ value, onChange, repo }: { value: LabelForm; onCha
             <option value="apply">Apply</option>
           </NativeSelect>
         </Field>
+        {repo?.platform !== "bitbucket" && (
+          <Field
+            label="Also label issues"
+            hint={<Sub>Runs these settings on issues too, when they are opened or reopened, or on <code>@bot labels</code> in a comment. Off by default. Turn on the webhook's issue events (Code hosts, Manage webhooks). Needs code-review-bot 0.15.0 or later.</Sub>}
+          >
+            <Tri value={issues} onChange={onIssues} on="On" off="Off" />
+          </Field>
+        )}
         <Field label="Labels per merge request" hint={<Sub>At most 10; one per scoped group like <code>type::</code>.</Sub>}>
           <Input type="number" min={1} max={10} placeholder="Inherit (4)" value={value.max} onChange={(e) => set("max")(e.target.value)} />
         </Field>
@@ -153,11 +169,82 @@ export function LabelFields({ value, onChange, repo }: { value: LabelForm; onCha
         <Textarea rows={2} maxLength={4000} placeholder="For example: type::maintenance is for refactors and dependency bumps" value={value.instructions} onChange={(e) => set("instructions")(e.target.value)} />
       </Field>
       <LabelPicker repo={repo} allow={allow} suggestOnly={so} deny={deny} onAdd={addTo} />
+      {!repo?.path && repo?.platform !== "bitbucket" && <LabelCoverage scope={repo} allow={allow} suggestOnly={so} deny={deny} />}
     </div>
   );
 }
 
-export type RepoRef = { platform: string; host: string; path?: string };
+// RepoRef is what the settings are for: a repository (path) or a rule
+// (pattern, "" for the whole host).
+export type RepoRef = { platform: string; host: string; path?: string; pattern?: string };
+
+type Coverage = { repos: string[]; labels: { name: string; repos: number[] }[]; failed: { repo: string; error: string }[]; total: number };
+
+// LabelCoverage says in how many of the reviewed repositories under a rule
+// (or all of them) each allowed pattern matches a label: the bot uses only
+// labels a project already has, and suggests nothing where they're missing.
+function LabelCoverage({ scope, allow, suggestOnly, deny }: { scope?: RepoRef; allow: string[]; suggestOnly: string[]; deny: string[] }) {
+  const [cov, setCov] = useState<Coverage | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const patterns = [...new Set([...allow, ...suggestOnly])];
+  const load = () => {
+    setBusy(true);
+    setErr("");
+    post<Coverage>("/admin/api/label-coverage", scope ? { platform: scope.platform, host: scope.host, pattern: scope.pattern ?? "" } : {})
+      .then(setCov)
+      .catch((e) => {
+        setCov(null);
+        setErr(errMsg(e));
+      })
+      .finally(() => setBusy(false));
+  };
+  const rows = patterns.map((p) => {
+    const have = new Set<number>();
+    for (const l of cov?.labels ?? []) if (labelGlob(p, l.name) && !deny.some((d) => labelGlob(d, l.name))) l.repos.forEach((i) => have.add(i));
+    return { p, have: have.size, missing: (cov?.repos ?? []).filter((_, i) => !have.has(i)) };
+  });
+  const n = cov?.repos.length ?? 0;
+  const gaps = rows.filter((r) => r.missing.length);
+  const repos = (k: number) => k + (k === 1 ? " repository" : " repositories");
+  return (
+    <div className="grid gap-2">
+      <div>
+        <Button type="button" variant="outline" size="sm" onClick={load} disabled={busy || !patterns.length} title={patterns.length ? undefined : "Add allowed labels first"}>
+          {busy ? "Reading labels…" : "Check which repositories have these labels"}
+        </Button>
+      </div>
+      {err && <p className="text-xs text-destructive">{err}</p>}
+      {cov && n === 0 && !cov.failed.length && <Sub>No reviewed repository here yet.</Sub>}
+      {n > 0 && patterns.length > 0 && !gaps.length && <Sub>Every pattern matches a label in all {repos(n)}.</Sub>}
+      {n > 0 && gaps.length > 0 && (
+        <>
+          <Sub>The bot uses only labels a project already has, so it suggests nothing from a pattern where its labels are missing.</Sub>
+          <ul className="grid gap-1.5 text-xs" aria-label="Label coverage">
+            {rows.map((r) => (
+              <li key={r.p}>
+                <code>{r.p}</code>: {r.have} of {repos(n)}
+                {r.missing.length > 0 && r.missing.length < n && (
+                  <span className="text-muted-foreground">
+                    {" "}· missing in {r.missing.slice(0, 5).join(", ")}
+                    {r.missing.length > 5 && ` and ${r.missing.length - 5} more`}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {cov && cov.failed.length > 0 && (
+        <p className="text-xs text-destructive">
+          Could not read {repos(cov.failed.length)}, not counted above: {cov.failed.slice(0, 3).map((f) => `${f.repo} (${f.error})`).join(", ")}
+          {cov.failed.length > 3 && ` and ${cov.failed.length - 3} more`}
+        </p>
+      )}
+      {cov && cov.total > n + cov.failed.length && <Sub>Only the first {n + cov.failed.length} of {repos(cov.total)} were read.</Sub>}
+    </div>
+  );
+}
 
 type Listed = { listable: boolean; labels: { name: string; description?: string }[] };
 

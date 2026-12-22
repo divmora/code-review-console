@@ -19,7 +19,7 @@ Then in GitLab, Project (or group, or Admin → System hooks) → Settings → W
 |---|---|
 | URL | the webhook's URL from the console |
 | Secret token | the secret from the console |
-| Triggers | **Merge request events** · **Comments** |
+| Triggers | **Merge request events** · **Comments** · **Issues events** (optional, to [label issues](admin.md#issue-labels)) |
 | SSL verification | enabled |
 
 Add one webhook in the console for each hook you set up in GitLab (a system hook, each group hook).
@@ -31,6 +31,8 @@ To check a hook, click **Check a test delivery** on its card in the console, the
 **Signing tokens (GitLab 19.0+, recommended).** After saving the hook, GitLab shows its signing token (`whsec_…`). Paste it into the webhook in the console. Signed deliveries are then checked by signature, and unsigned ones are rejected: the older secret token no longer works on its own, so someone who has it (from an old hook or a screenshot) can't send events without a signature. While some hooks still send unsigned events, set the webhook's **Unsigned deliveries with the secret token** to **Accept too**; deliveries accepted that way show as "secret token, not signed" on the Webhooks page. Each webhook shows what it accepts. If the host's **Unsigned deliveries** setting is **Reject everywhere**, every webhook of the host needs its signing token.
 
 Only pushes trigger reviews (`update` events with new commits). Title, label and description edits are ignored.
+
+**Issues events** matter only where **Also label issues** is on. Opened and reopened issues get a label job; edits are ignored. System hooks don't send them, so use a group or project webhook. GitLab sends confidential issues only with its separate **Confidential issues events** trigger; with it on, their title and description go to the model like any other issue's.
 
 **No shared URL.** The shared `https://<your-host>/webhooks/gitlab` URL was removed in 0.12: every hook needs a webhook of its own in the console, and the URL tells the console which GitLab host the delivery is for (headers such as `X-Gitlab-Instance` and the payload are never used to choose). A hook still on the shared URL gets `404 Not Found`.
 

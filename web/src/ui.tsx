@@ -300,6 +300,7 @@ export function settingsChips(st: Overrides = {}): string[] {
   if (st.diagram) out.push("diagram " + st.diagram);
   const lc = labelsChip(st.labels);
   if (lc) out.push(lc);
+  if (st.label_issues != null) out.push("issue labels " + (st.label_issues ? "on" : "off"));
   if (st.instructions) out.push("instructions");
   return out;
 }
@@ -344,6 +345,7 @@ export function SettingsEditor({ value, onSave, onCancel, extra, inheritModel = 
   const [drafts, setDrafts] = useState<boolean | null>(st.drafts ?? null);
   const [diagram, setDiagram] = useState(st.diagram ?? "");
   const [labels, setLabels] = useState(() => labelForm(st.labels));
+  const [labelIssues, setLabelIssues] = useState<boolean | null>(st.label_issues ?? null);
   const [instr, setInstr] = useState(st.instructions ?? "");
   const current = (): Overrides => {
     const s: Overrides = {};
@@ -356,6 +358,7 @@ export function SettingsEditor({ value, onSave, onCancel, extra, inheritModel = 
     if (diagram) s.diagram = diagram as Overrides["diagram"];
     const l = labelsOf(labels);
     if (l) s.labels = l;
+    if (labelIssues !== null) s.label_issues = labelIssues;
     if (instr.trim()) s.instructions = instr.trim();
     return s;
   };
@@ -366,6 +369,7 @@ export function SettingsEditor({ value, onSave, onCancel, extra, inheritModel = 
     ...(st.auto_review != null ? { auto_review: st.auto_review } : {}), ...(st.drafts != null ? { drafts: st.drafts } : {}),
     ...(st.diagram ? { diagram: st.diagram } : {}),
     ...(labelsOf(labelForm(st.labels)) ? { labels: labelsOf(labelForm(st.labels)) } : {}),
+    ...(st.label_issues != null ? { label_issues: st.label_issues } : {}),
     ...(st.instructions?.trim() ? { instructions: st.instructions.trim() } : {}),
   };
   const discard = () => {
@@ -377,9 +381,10 @@ export function SettingsEditor({ value, onSave, onCancel, extra, inheritModel = 
     setDrafts(st.drafts ?? null);
     setDiagram(st.diagram ?? "");
     setLabels(labelForm(st.labels));
+    setLabelIssues(st.label_issues ?? null);
     setInstr(st.instructions ?? "");
   };
-  useUnsaved("editor:" + (unsaved || ""), unsaved ? { label: unsaved, count: diffCount(current(), loaded, ["profile", "max_comments", "min_severity", "model", "auto_review", "drafts", "diagram", "labels", "instructions"]), save, discard } : null);
+  useUnsaved("editor:" + (unsaved || ""), unsaved ? { label: unsaved, count: diffCount(current(), loaded, ["profile", "max_comments", "min_severity", "model", "auto_review", "drafts", "diagram", "labels", "label_issues", "instructions"]), save, discard } : null);
   return (
     <div className="grid gap-5">
       {extra}
@@ -429,7 +434,7 @@ export function SettingsEditor({ value, onSave, onCancel, extra, inheritModel = 
           </NativeSelect>
         </Field>
       </FormGrid>
-      <LabelFields value={labels} onChange={setLabels} repo={labelRepo} />
+      <LabelFields value={labels} onChange={setLabels} issues={labelIssues} onIssues={setLabelIssues} repo={labelRepo} />
       <Field label="Extra review instructions">
         <Textarea rows={4} maxLength={8000} placeholder="Appended to the repository's own instructions" value={instr} onChange={(e) => setInstr(e.target.value)} />
       </Field>

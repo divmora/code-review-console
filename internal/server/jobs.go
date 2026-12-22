@@ -390,7 +390,7 @@ func (s *Server) newTask(ctx context.Context, tgt target, ref vcs.Ref, kind stri
 		ov = s.withLearnings(ctx, ref, ov)
 	}
 	if ov != nil {
-		t.Overrides = ov
+		t.Overrides = ov.ForCLI()
 	}
 	return t, nil
 }

@@ -30,7 +30,7 @@ const (
 
 // queuedPayload is what it takes to queue a job again.
 type queuedPayload struct {
-	Kind         string `json:"kind"` // review, answer, help
+	Kind         string `json:"kind"` // review, answer, help, diagram, labels
 	Platform     string `json:"platform"`
 	Host         string `json:"host"`
 	Repo         string `json:"repo"`
@@ -239,6 +239,8 @@ func (s *Server) requeue(q store.QueuedJob, p queuedPayload) error {
 		return s.enqueueAnswerWith(tgt, ref, p.Question, p.Overrides, q.ID)
 	case "help":
 		return s.postHelpWith(tgt, ref, q.ID)
+	case store.KindLabels:
+		return s.enqueueIssueLabels(tgt, ref, issueLabelOpts{Auto: p.Auto, By: p.By, Overrides: p.Overrides}, delay, q.ID)
 	case "diagram":
 		return s.enqueueDiagram(tgt, ref, p.Overrides, q.ID)
 	}

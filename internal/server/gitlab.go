@@ -73,6 +73,13 @@ type glPayload struct {
 	MergeRequest struct {
 		IID int `json:"iid"`
 	} `json:"merge_request"`
+	Issue struct {
+		IID int `json:"iid"`
+	} `json:"issue"`
+	// Labels are an issue's (or merge request's) labels.
+	Labels []struct {
+		Title string `json:"title"`
+	} `json:"labels"`
 }
 
 // verifyGitLabHook verifies a delivery with its webhook's secret tokens
@@ -133,7 +140,7 @@ func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
 	hm.Project, hm.Kind, hm.Action, hm.Sender = p.Project.PathWithNamespace, p.ObjectKind, p.ObjectAttributes.Action, p.User.Username
 	hm.Number = firstNonZero(p.MergeRequest.IID, p.ObjectAttributes.IID)
 	if p.ObjectKind == "note" {
-		hm.Number = p.MergeRequest.IID
+		hm.Number = firstNonZero(p.MergeRequest.IID, p.Issue.IID)
 	}
 	hm.Auth = method
 	if delivery != "" && !s.firstDelivery(r.Context(), "gitlab|"+inst.Host+"|delivery|"+delivery, 2*gitlabSignatureTolerance) {
@@ -217,10 +224,25 @@ func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
 		log.Info("review queued", "mr", ref.String())
 		accepted(w, "review")
 
+	case "issue":
+		a := p.ObjectAttributes
+		have := make([]string, 0, len(p.Labels))
+		for _, l := range p.Labels {
+			have = append(have, l.Title)
+		}
+		ref := vcs.Ref{Platform: vcs.GitLab, Host: host, Repo: p.Project.PathWithNamespace, Number: a.IID}
+		s.issueEvent(w, r, tgt, ref, map[string]string{"open": issueOpened, "reopen": issueOpened, "close": issueClosed}[a.Action], a.Action, have)
+
 	case "note":
 		a := p.ObjectAttributes
-		if a.NoteableType != "MergeRequest" || a.System || isBotOutput(a.Note) || s.isSelf(host, p.User.Username) {
-			ignored(w, "not a user comment on a merge request")
+		onIssue := a.NoteableType == "Issue"
+		if (a.NoteableType != "MergeRequest" && !onIssue) || a.System || isBotOutput(a.Note) || s.isSelf(host, p.User.Username) {
+			ignored(w, "not a user comment on a merge request or issue")
+			return
+		}
+		if onIssue {
+			ref := vcs.Ref{Platform: vcs.GitLab, Host: host, Repo: p.Project.PathWithNamespace, Number: p.Issue.IID}
+			s.issueComment(w, r, tgt, ref, a.Note, p.User.Username, nil)
 			return
 		}
 		ref := vcs.Ref{Platform: vcs.GitLab, Host: host, Repo: p.Project.PathWithNamespace, Number: p.MergeRequest.IID}

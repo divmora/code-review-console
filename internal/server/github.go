@@ -34,6 +34,18 @@ func verifyGitHub(secret string, body []byte, header string) bool {
 	return hmac.Equal(mac.Sum(nil), want)
 }
 
+type ghLabels []struct {
+	Name string `json:"name"`
+}
+
+func (l ghLabels) names() []string {
+	out := make([]string, 0, len(l))
+	for _, x := range l {
+		out = append(out, x.Name)
+	}
+	return out
+}
+
 type ghPayload struct {
 	Action       string `json:"action"`
 	Installation struct {
@@ -68,6 +80,7 @@ type ghPayload struct {
 	} `json:"requested_reviewer"`
 	Issue struct {
 		Number      int       `json:"number"`
+		Labels      ghLabels  `json:"labels"`
 		PullRequest *struct{} `json:"pull_request"`
 	} `json:"issue"`
 	Comment struct {
@@ -214,13 +227,24 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 		log.Info("review queued", "pr", ref.String())
 		accepted(w, "review")
 
+	case "issues":
+		ref := vcs.Ref{Platform: vcs.GitHub, Host: host, Repo: p.Repository.FullName, Number: p.Issue.Number}
+		s.issueEvent(w, r, tgt, ref, map[string]string{"opened": issueOpened, "reopened": issueOpened, "closed": issueClosed}[p.Action], p.Action, p.Issue.Labels.names())
+
 	case "issue_comment":
-		if p.Action != "created" || p.Issue.PullRequest == nil {
-			ignored(w, "not a new pull request comment")
+		if p.Action != "created" {
+			ignored(w, "not a new comment")
 			return
 		}
 		if p.Comment.User.Type == "Bot" || p.Sender.Type == "Bot" || isBotOutput(p.Comment.Body) || s.isSelf(h.Host, p.Comment.User.Login) {
 			ignored(w, "comment from a bot")
+			return
+		}
+		if p.Issue.PullRequest == nil {
+			ref := vcs.Ref{Platform: vcs.GitHub, Host: host, Repo: p.Repository.FullName, Number: p.Issue.Number}
+			s.issueComment(w, r, tgt, ref, p.Comment.Body, p.Comment.User.Login, func(ctx context.Context) error {
+				return tgt.client.React(ctx, &vcs.PR{Ref: ref}, itoa(p.Comment.ID), "eyes")
+			})
 			return
 		}
 		cmd, ok := parseCommand(tgt.botName, p.Comment.Body)

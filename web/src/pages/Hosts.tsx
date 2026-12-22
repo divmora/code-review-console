@@ -20,7 +20,7 @@ type Host = {
   id: number; platform: "github" | "gitlab" | "bitbucket"; host: string; base_url: string; name: string; enabled: boolean;
   settings: { app_id?: number; email?: string; require_signature?: boolean; skip_tls_verify?: boolean; bot_name?: string; reviewer?: string; renew?: Renew };
   secrets: { token: boolean; app_private_key: boolean; api_token: boolean };
-  webhooks: Hook[]; events: string[]; licensed: boolean; comment_warning?: string; token_expiry?: TokenExpiry; check?: HostCheck;
+  webhooks: Hook[]; events: string[]; issue_events?: string; licensed: boolean; comment_warning?: string; token_expiry?: TokenExpiry; check?: HostCheck;
   // The handle @bot commands use, and where it comes from (host bot name,
   // Tuning, or the token user found by the last check).
   mention?: string; mention_source?: "host" | "settings" | "token";
@@ -601,6 +601,7 @@ function HostWebhooks({ host, managed, onChanged }: { host: Host; managed: boole
           </div>
           <Sub>
             The console generates a URL and a secret. Set the code host's webhook to them, with these events: {host.events.join(", ")}.
+            {host.issue_events && <> Optional: <b>{host.issue_events}</b>, to label issues too (Also label issues in the label settings).</>}
             {host.platform === "gitlab" && " A system hook alone isn't enough: it doesn't send comments, so @bot commands need a group or project webhook with Comments."}
           </Sub>
         </Section>

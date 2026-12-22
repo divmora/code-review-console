@@ -10,6 +10,7 @@ export type Overrides = {
   instructions?: string;
   diagram?: "off" | "auto" | "always";
   labels?: Labels;
+  label_issues?: boolean; // label issues too, with the same labels settings
 };
 
 // Labels are label suggestions (issue #162): set fields win over lower levels.

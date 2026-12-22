@@ -143,6 +143,7 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /admin/api/repos/{id}", a.requireAPI(a.apiUpdateRepo))
 	mux.HandleFunc("DELETE /admin/api/repos/{id}", a.requireAPI(a.apiDeleteRepo))
 	mux.HandleFunc("POST /admin/api/repo-labels", a.requireAPI(a.apiRepoLabels))
+	mux.HandleFunc("POST /admin/api/label-coverage", a.requireAPI(a.apiLabelCoverage))
 	mux.HandleFunc("GET /admin/api/rules", a.requireAPI(a.apiListRules))
 	mux.HandleFunc("POST /admin/api/rules", a.requireAPI(a.apiCreateRule))
 	mux.HandleFunc("PUT /admin/api/rules/{id}", a.requireAPI(a.apiUpdateRule))
@@ -939,6 +940,9 @@ type hostView struct {
 	// Webhooks have their own URL and secrets (added in the admin panel).
 	Webhooks []webhookView `json:"webhooks"`
 	Events   []string      `json:"events"`
+	// IssueEvents is the optional event that labels issues ("" when the
+	// platform's issues have no labels).
+	IssueEvents string `json:"issue_events,omitempty"`
 	// CommentWarning is set when verified deliveries arrive but no comment
 	// events do, so @bot commands and learnings would fail silently.
 	CommentWarning string `json:"comment_warning,omitempty"`
@@ -975,6 +979,10 @@ var hookEvents = map[string][]string{
 	hosts.Bitbucket: {"Pull request: Created", "Updated", "Merged", "Declined", "Comment created"},
 }
 
+// issueEvents are the optional webhook events that let the console label
+// issues (issue #221). Bitbucket issues have no labels.
+var issueEvents = map[string]string{hosts.GitHub: "Issues", hosts.GitLab: "Issues events"}
+
 // hostStats is what the delivery history says about hosts and webhooks.
 type hostStats struct {
 	hosts     map[string]store.HostHookStats     // by "platform:host"
@@ -986,7 +994,7 @@ type hostStats struct {
 func (a *Admin) viewHost(ctx context.Context, h hosts.Host, stats hostStats) hostView {
 	v := hostView{ID: h.ID, Platform: h.Platform, Host: h.Host, BaseURL: h.BaseURL, Name: h.Name, Enabled: h.Enabled,
 		Settings: h.Settings, Secrets: h.SecretStatus(), Webhooks: []webhookView{},
-		Events: hookEvents[h.Platform], Licensed: !h.Enabled || a.Hosts.Active(h)}
+		Events: hookEvents[h.Platform], IssueEvents: issueEvents[h.Platform], Licensed: !h.Enabled || a.Hosts.Active(h)}
 	v.Credentials, v.Failures = []credentialView{}, []failureGroup{}
 	for _, c := range a.Hosts.Credentials(h.ID) {
 		v.Credentials = append(v.Credentials, a.viewCredential(ctx, h, c, stats.renewals))
@@ -1517,6 +1525,20 @@ func (a *Admin) queueReview(w http.ResponseWriter, r *http.Request, s *store.Ses
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued", "pr": ref.String()})
 }
 
+func (a *Admin) queueIssueLabels(w http.ResponseWriter, r *http.Request, s *store.Session, ref vcs.Ref) {
+	if a.Reviewer == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "issues cannot be labelled from this panel"})
+		return
+	}
+	if err := a.Reviewer.LabelIssueNow(r.Context(), ref, s.Email); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	_ = a.store.Audit(r.Context(), s.Email, "issue_labels.request", ref.String(), nil)
+	a.logger.Info("admin requested an issue's labels", "by", s.Email, "issue", ref.String())
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued", "pr": ref.String()})
+}
+
 // apiReviewNow reviews a pull/merge request by URL.
 func (a *Admin) apiReviewNow(w http.ResponseWriter, r *http.Request, s *store.Session) {
 	var req reviewNowReq
@@ -1547,7 +1569,12 @@ func (a *Admin) apiRerun(w http.ResponseWriter, r *http.Request, s *store.Sessio
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "review not found"})
 		return
 	}
-	a.queueReview(w, r, s, vcs.Ref{Platform: j.Platform, Host: j.Host, Repo: j.Repo, Number: j.Number}, req.Full)
+	ref := vcs.Ref{Platform: j.Platform, Host: j.Host, Repo: j.Repo, Number: j.Number}
+	if j.Kind == store.KindLabels { // about an issue, not a merge request
+		a.queueIssueLabels(w, r, s, ref)
+		return
+	}
+	a.queueReview(w, r, s, ref, req.Full)
 }
 
 // apiMetrics returns rollup buckets for charts. Defaults: daily, last 30 days.

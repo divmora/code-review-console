@@ -28,7 +28,7 @@ const (
 
 // Meta describes a job for the dashboard.
 type Meta struct {
-	Kind     string `json:"kind"` // review, full review, answer, help
+	Kind     string `json:"kind"` // review, full review, answer, help, labels (an issue)
 	Platform string `json:"platform"`
 	Host     string `json:"host,omitempty"`
 	Repo     string `json:"repo"`
