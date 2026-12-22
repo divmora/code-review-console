@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   ci-cd:
-    uses: divmora/.github/.github/workflows/docker-publish.yml@claude/project-thread-t8pp6w
+    uses: divmora/.github/.github/workflows/docker-publish.yml@main
     with:
       enable-go-quality: true
       # The admin UI isn't committed: build it before lint and tests.
@@ -33,6 +33,9 @@ jobs:
       # No npm cache: the shared workflow caches only npm.
       pre-build-command: npm install -g --allow-scripts=pnpm "$(node -p "require('./web/package.json').packageManager")" && make web
       go-version: '1.27.5'
+      # Publish nothing when the image has a high or critical CVE with a fix.
+      # Exceptions go in .trivyignore, with the reason.
+      image-scan: fail
       sha: ${{ inputs.sha || '' }}
       tag_name: ${{ inputs.tag_name || '' }}
     secrets: inherit
