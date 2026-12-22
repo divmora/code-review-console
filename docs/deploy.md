@@ -36,7 +36,10 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
-- **v0.16.0, which the console image bundles,** lets `codereview labels` take a pull request URL, which
+- **v0.16.2, which the console image bundles,** draws flow diagrams without quote marks around names,
+  keeps whole steps instead of cutting them at 60 characters, and lists `@bot diagram` in the
+  walkthrough's commands.
+- **v0.16.0** lets `codereview labels` take a pull request URL, which
   **Try on a merge request** in the label settings runs. The admin panel refuses it while the Executor runs
   an older release.
 - **v0.15.0** adds the label settings **Never use** (`labels.deny`) and
@@ -326,7 +329,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.16.0 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.16.2 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }
