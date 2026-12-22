@@ -1580,3 +1580,53 @@ func TestOutcomes(t *testing.T) {
 		t.Errorf("migrated details: %q %q %q %q %v", sev, cat, model, profile, err)
 	}
 }
+
+// TestLateMerges: reviews of merge requests merged or closed while they
+// ran are marked, can be filtered, and merges count once per merge request
+// on Impact, with whether a late review had a serious finding (issue #218).
+func TestLateMerges(t *testing.T) {
+	p := openTest(t)
+	ctx := context.Background()
+	at := time.Date(2046, 4, 9, 12, 0, 0, 0, time.UTC) // a period no other test uses
+	add := func(repo string, number int, ended, approval string, result string) int64 {
+		t.Helper()
+		id, err := p.InsertJob(ctx, Job{Kind: "review", Platform: "gitlab", Host: "g.example", Repo: repo, Number: number, State: "done",
+			Enqueued: at, Started: at, Finished: at, Ended: ended, Approval: approval, Result: json.RawMessage(result)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	major := `{"findings":[{"path":"a.go","severity":"major","title":"x"}]}`
+	minor := `{"findings":[{"path":"a.go","severity":"minor","title":"y"},{"path":"a.go","severity":"critical","title":"q","kind":"question"}]}`
+	id := add("team/app", 1, EndedMerged, "not_needed", minor)
+	add("team/app", 1, EndedMerged, "", major) // the same MR, a second late run
+	add("team/app", 2, EndedMerged, "not_needed", minor)
+	add("team/lib", 3, EndedMerged, "", `{}`)
+	add("team/lib", 4, EndedClosed, "not_needed", major) // closed: not a merge
+	add("team/lib", 5, "", "approved", major)
+
+	if j, err := p.GetJob(ctx, id); err != nil || j.Ended != EndedMerged || j.Approval != "not_needed" {
+		t.Fatalf("job: %+v %v", j, err)
+	}
+	for _, c := range []struct {
+		ended string
+		want  int
+	}{{"merged", 4}, {"closed", 1}, {"any", 5}} {
+		if jobs, err := p.ListJobs(ctx, JobFilter{Ended: c.ended, From: at, To: at.Add(time.Second)}); err != nil || len(jobs) != c.want {
+			t.Errorf("ended=%s: %d %v", c.ended, len(jobs), err)
+		}
+	}
+	if jobs, _ := p.ListJobs(ctx, JobFilter{Approval: "not_needed", From: at, To: at.Add(time.Second)}); len(jobs) != 3 {
+		t.Errorf("approval not_needed: %d", len(jobs))
+	}
+	im, err := p.Impact(ctx, ImpactFilter{From: at.Truncate(24 * time.Hour), To: at.Truncate(24*time.Hour).AddDate(0, 0, 1), Granularity: Daily})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lm := im.LateMerges
+	if lm.PRs != 3 || lm.Serious != 1 || len(lm.Repos) != 2 || lm.Repos[0].Repo != "team/app" || lm.Repos[0].PRs != 2 || lm.Repos[0].Serious != 1 ||
+		lm.Repos[1].PRs != 1 || lm.Repos[1].Serious != 0 {
+		t.Errorf("late merges: %+v", lm)
+	}
+}

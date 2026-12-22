@@ -730,6 +730,7 @@ func jobMatches(j store.Job, f store.JobFilter) bool {
 		(f.From.IsZero() || !j.Finished.Before(f.From)) && (f.To.IsZero() || j.Finished.Before(f.To)) &&
 		(f.BeforeID == 0 || j.ID < f.BeforeID) && scoreMatches(j, f) && findingMatches(j, f) &&
 		(f.Approval == "" || j.Approval == f.Approval) &&
+		(f.Ended == "" || (f.Ended == "any" && j.Ended != "") || j.Ended == f.Ended) &&
 		(f.Label == "" || hasLabel(j.Labels, f.Label))
 }
 
@@ -1462,7 +1463,58 @@ func (m *Memory) Impact(_ context.Context, f store.ImpactFilter) (*store.Impact,
 	}
 	out.TopByReviews, out.TopByFindings = top(byRepoReviews), top(byRepoFindings)
 	out.Outcomes = m.outcomeSummary(f)
+	out.LateMerges = m.lateMerges(f)
 	return out, nil
+}
+
+// lateMerges is Postgres's late_merges, worked out from the jobs.
+func (m *Memory) lateMerges(f store.ImpactFilter) store.LateMerges {
+	type late struct {
+		at      time.Time
+		serious bool
+		rc      store.RepoCount
+	}
+	prs := map[string]*late{}
+	var order []string
+	for _, j := range m.jobs { // oldest first
+		if j.Ended != store.EndedMerged || j.State != "done" {
+			continue
+		}
+		pr := j.Platform + "|" + strings.ToLower(j.Host) + "|" + strings.ToLower(j.Repo) + "|" + strconv.Itoa(j.Number)
+		l := prs[pr]
+		if l == nil {
+			l = &late{at: j.Finished, rc: store.RepoCount{Platform: j.Platform, Host: j.Host, Repo: strings.ToLower(j.Repo)}}
+			prs[pr] = l
+			order = append(order, pr)
+		}
+		l.serious = l.serious || store.Serious(j.Result)
+	}
+	out := store.LateMerges{Repos: []store.LateMergeRepo{}}
+	by := map[store.RepoCount]*store.LateMergeRepo{}
+	var repos []store.RepoCount
+	for _, pr := range order {
+		l := prs[pr]
+		if l.at.Before(f.From) || !l.at.Before(f.To) {
+			continue
+		}
+		r := by[l.rc]
+		if r == nil {
+			r = &store.LateMergeRepo{Platform: l.rc.Platform, Host: l.rc.Host, Repo: l.rc.Repo}
+			by[l.rc] = r
+			repos = append(repos, l.rc)
+		}
+		r.PRs++
+		out.PRs++
+		if l.serious {
+			r.Serious++
+			out.Serious++
+		}
+	}
+	for _, rc := range repos {
+		out.Repos = append(out.Repos, *by[rc])
+	}
+	out.Repos = store.SortLateMergeRepos(out.Repos)
+	return out
 }
 
 // PRFindings lists a merge request's findings once each, as the first

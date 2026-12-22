@@ -85,7 +85,17 @@ type Job struct {
 	Labels        []string `json:"labels,omitempty"`
 	LabelsApplied []string `json:"labels_applied,omitempty"`
 	LabelsTokens  int      `json:"labels_tokens,omitempty"`
+	// Ended is "merged" or "closed" when the merge request was merged or
+	// closed while the review ran (issue #218): its findings were posted
+	// after the merge, and the bot didn't approve. "" otherwise.
+	Ended string `json:"ended,omitempty"`
 }
+
+// Merge request states a review can end in (Job.Ended).
+const (
+	EndedMerged = "merged"
+	EndedClosed = "closed"
+)
 
 // Scores rate a review's change from 1 (poor) to 100 (excellent), as the
 // CLI reports them.
@@ -407,6 +417,9 @@ type JobFilter struct {
 	Approval string
 	// Label keeps reviews that picked this label (case-insensitive).
 	Label string
+	// Ended keeps reviews of merge requests merged or closed while they
+	// ran: "merged", "closed" or "any" (issue #218).
+	Ended string
 }
 
 // Metric granularities.
@@ -1092,6 +1105,9 @@ var migrations = []string{
 	outcomesSQL,
 	// 29: automatic renewal of code host tokens (issue #214).
 	renewalsSQL,
+	// 30: reviews of merge requests merged or closed while they ran
+	// (issue #218).
+	lateMergesSQL,
 }
 
 // approvalSQL adds jobs.approval and job_metrics.approvals, filled in
@@ -1108,7 +1124,8 @@ const approvalSQL = `
 	WHERE m.granularity = s.g AND m.bucket = s.bucket AND m.platform = s.platform AND m.host = s.host AND m.repo = s.repo;`
 
 // Approval outcomes the CLI reports (its JSON "approval").
-var approvalOutcomes = map[string]bool{"approved": true, "already_approved": true, "withdrawn": true, "not_approved": true, "unchanged": true, "failed": true, "superseded": true}
+var approvalOutcomes = map[string]bool{"approved": true, "already_approved": true, "withdrawn": true, "not_approved": true, "unchanged": true, "failed": true, "superseded": true,
+	"not_needed": true} // not_needed: merged or closed, nothing to approve (code-review-bot issue #84)
 
 // ApprovalOf is the approval outcome in a review result, or "".
 func ApprovalOf(result json.RawMessage) string {
@@ -2538,13 +2555,13 @@ func (p *Postgres) InsertJob(ctx context.Context, j Job) (int64, error) {
 	err = tx.QueryRow(ctx, `
 		INSERT INTO jobs (kind, platform, host, repo, number, url, trigger, state, enqueued, started, finished,
 			merged, error, note, comments, files, tokens_in, tokens_out, model, result, requested_by,
-			score_quality, score_security, score_maintainability, approval, diagram, diagram_tokens, labels, labels_applied, labels_tokens)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)
+			score_quality, score_security, score_maintainability, approval, diagram, diagram_tokens, labels, labels_applied, labels_tokens, ended)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
 		RETURNING id`,
 		j.Kind, j.Platform, j.Host, j.Repo, j.Number, j.URL, j.Trigger, j.State, j.Enqueued, nullTime(j.Started), j.Finished,
 		j.Merged, j.Error, j.Note, j.Comments, j.Files, j.TokensIn, j.TokensOut, j.Model, result, j.RequestedBy,
 		scoreArg(j.Scores, "quality"), scoreArg(j.Scores, "security"), scoreArg(j.Scores, "maintainability"), j.Approval, j.Diagram, j.DiagramTokens,
-		j.Labels, nonNil(j.LabelsApplied), j.LabelsTokens).Scan(&id)
+		j.Labels, nonNil(j.LabelsApplied), j.LabelsTokens, j.Ended).Scan(&id)
 	if err != nil {
 		return 0, err
 	}
@@ -2655,7 +2672,7 @@ func (p *Postgres) PruneJobs(ctx context.Context, before, hourlyBefore time.Time
 
 const jobCols = `id, kind, platform, host, repo, number, url, trigger, state, enqueued, started, finished,
 	merged, error, note, comments, files, tokens_in, tokens_out, model, requested_by, score_quality, score_security, score_maintainability, approval,
-	diagram, diagram_tokens, labels, labels_applied, labels_tokens`
+	diagram, diagram_tokens, labels, labels_applied, labels_tokens, ended`
 
 // scoreArg is one score for an insert (NULL without scores).
 func scoreArg(s *Scores, kind string) any {
@@ -2671,7 +2688,7 @@ func scanJob(row pgx.Row, withResult bool) (*Job, error) {
 	var q, sec, mt *int
 	dest := []any{&j.ID, &j.Kind, &j.Platform, &j.Host, &j.Repo, &j.Number, &j.URL, &j.Trigger, &j.State, &j.Enqueued, &started, &j.Finished,
 		&j.Merged, &j.Error, &j.Note, &j.Comments, &j.Files, &j.TokensIn, &j.TokensOut, &j.Model, &j.RequestedBy, &q, &sec, &mt, &j.Approval,
-		&j.Diagram, &j.DiagramTokens, &j.Labels, &j.LabelsApplied, &j.LabelsTokens}
+		&j.Diagram, &j.DiagramTokens, &j.Labels, &j.LabelsApplied, &j.LabelsTokens, &j.Ended}
 	var result []byte
 	if withResult {
 		dest = append(dest, &result)
@@ -2748,6 +2765,13 @@ func (p *Postgres) ListJobs(ctx context.Context, f JobFilter) ([]Job, error) {
 	}
 	if f.Approval != "" {
 		add("approval = $%d", f.Approval)
+	}
+	switch f.Ended {
+	case "":
+	case "any":
+		where = append(where, "ended <> ''")
+	default:
+		add("ended = $%d", f.Ended)
 	}
 	if l := strings.TrimSpace(f.Label); l != "" {
 		add("EXISTS (SELECT 1 FROM unnest(labels) AS l WHERE lower(l) = lower($%d))", l)

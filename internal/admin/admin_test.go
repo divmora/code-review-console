@@ -1732,3 +1732,42 @@ func TestChangeRequestAppliesOnce(t *testing.T) {
 		}
 	}
 }
+
+// TestLateMergesAPI: reviews of merge requests merged while they ran
+// (issue #218) can be listed on Reviews and are counted on Impact and in
+// its export.
+func TestLateMergesAPI(t *testing.T) {
+	e := setup(t, config.OIDC{AllowedEmails: []string{"alice@example.com"}})
+	e.idp.as(map[string]any{"sub": "u1", "email": "alice@example.com", "email_verified": true})
+	_ = e.login(t).Body.Close()
+	ctx := context.Background()
+	now := time.Now()
+	for _, j := range []store.Job{
+		{Repo: "g/api", Number: 1, Ended: store.EndedMerged, Approval: "not_needed", Result: json.RawMessage(`{"findings":[{"severity":"critical","title":"a"}]}`)},
+		{Repo: "g/api", Number: 2, Ended: store.EndedMerged},
+		{Repo: "g/web", Number: 3, Ended: store.EndedClosed, Approval: "not_needed"},
+		{Repo: "g/web", Number: 4},
+	} {
+		j.Kind, j.Platform, j.Host, j.State, j.Enqueued, j.Started, j.Finished = "review", "gitlab", "gitlab.com", "done", now, now, now
+		if _, err := e.st.InsertJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for q, want := range map[string]int{"ended=merged": 2, "ended=closed": 1, "ended=any": 3, "ended=bogus": 4, "approval=not_needed": 2} {
+		var rv struct{ Reviews []store.Job }
+		code, body := e.do(t, "GET", "/admin/api/reviews?"+q, "", nil)
+		if _ = json.Unmarshal(body, &rv); code != 200 || len(rv.Reviews) != want {
+			t.Errorf("reviews?%s: %d %d, want %d", q, code, len(rv.Reviews), want)
+		}
+	}
+	var v impactView
+	code, body := e.do(t, "GET", "/admin/api/impact?range=30d", "", nil)
+	if _ = json.Unmarshal(body, &v); code != 200 || v.LateMerges.PRs != 2 || v.LateMerges.Serious != 1 || len(v.LateMerges.Repos) != 1 || v.LateMerges.Repos[0].Repo != "g/api" {
+		t.Errorf("impact late merges: %d %s", code, body)
+	}
+	code, body = e.do(t, "GET", "/admin/api/impact/export?range=30d&format=csv", "", nil)
+	if code != 200 || !bytes.Contains(body, []byte("summary,merged_before_review_finished,2")) ||
+		!bytes.Contains(body, []byte("merged_before_review_finished_with_major_or_critical_by_repository,gitlab:gitlab.com/g/api,1")) {
+		t.Errorf("csv: %d %s", code, body)
+	}
+}

@@ -26,6 +26,9 @@ type Job = {
   // The project labels the review picked (absent: labels off), those it
   // set on the PR, and what picking them cost.
   labels?: string[]; labels_applied?: string[]; labels_tokens?: number;
+  // "merged" or "closed": the merge request was merged or closed while
+  // the review ran (issue #218).
+  ended?: string;
   // A code host error in error or note, explained (absent: none or not
   // recognised).
   explanation?: Explanation;
@@ -73,6 +76,12 @@ function ApprovalMark({ a }: { a?: string }) {
     return (
       <StateBadge kind="idle" className="ml-1" title="A newer commit was pushed before the bot could approve; the review of that commit takes over">
         approval superseded
+      </StateBadge>
+    );
+  if (a === "not_needed")
+    return (
+      <StateBadge kind="idle" className="ml-1" title="The merge request was merged or closed, so there was nothing to approve">
+        no approval needed
       </StateBadge>
     );
   if (a === "failed")
@@ -213,6 +222,14 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
                 : <>A newer commit{r.current_head_sha ? " (" + String(r.current_head_sha).slice(0, 7) + ")" : ""} was pushed after these comments were posted, so the bot left its approval for the review of that commit.</>}
             </div>
           )}
+          {d.ended && (
+            <div className="rounded-md border p-3 text-muted-foreground">
+              <div className="mb-1 font-medium text-foreground">{d.ended === "merged" ? "Merged" : "Closed"} before the review finished</div>
+              The merge request was {d.ended} while this review ran. The findings were still posted
+              {d.ended === "merged" ? ", but nobody saw them before the merge" : ""}, and the bot didn't approve: nothing to fix on the bot's side.
+              {d.ended === "merged" && " To make merges wait for the review, require the bot's commit status before merging (see the documentation)."}
+            </div>
+          )}
           {r.summary && (
             <div>
               <h3 className="mb-1 font-semibold">Summary</h3>
@@ -239,7 +256,7 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
           </div>
           {(d.approval || r.approval) && (
             <p className="text-muted-foreground">
-              Approval: <span className="text-foreground">{({ approved: "approved", already_approved: "already approved", withdrawn: "withdrawn", not_approved: "not approved", unchanged: "left as it was", failed: "failed", superseded: "superseded by a newer push (nothing to fix)", stale: "superseded by a newer push (nothing to fix)" } as Record<string, string>)[d.approval || r.approval] || d.approval || r.approval}</span>
+              Approval: <span className="text-foreground">{({ approved: "approved", already_approved: "already approved", withdrawn: "withdrawn", not_approved: "not approved", unchanged: "left as it was", failed: "failed", not_needed: "not needed (nothing to fix)", superseded: "superseded by a newer push (nothing to fix)", stale: "superseded by a newer push (nothing to fix)" } as Record<string, string>)[d.approval || r.approval] || d.approval || r.approval}</span>
               {r.approval_reason && !(ex && r.approval === "failed") ? " — " + r.approval_reason : ""}
             </p>
           )}
@@ -293,9 +310,9 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
 const findingCategories = ["bug", "security", "performance", "reliability", "maintainability", "style", "docs", "tests"];
 
 // The query-string names match /admin/api/reviews.
-const filterKeys = ["host", "repo", "state", "kind", "trigger", "from", "to", "score_kind", "score_below", "severity", "category", "approval", "label"] as const;
+const filterKeys = ["host", "repo", "state", "kind", "trigger", "from", "to", "score_kind", "score_below", "severity", "category", "approval", "label", "ended"] as const;
 const reviewView = {
-  host: "", repo: "", state: "", kind: "", trigger: "", from: "", to: "", score_kind: "", score_below: "", severity: "", category: "", approval: "", label: "",
+  host: "", repo: "", state: "", kind: "", trigger: "", from: "", to: "", score_kind: "", score_below: "", severity: "", category: "", approval: "", label: "", ended: "",
   sort: "", granularity: "day", review: "",
 };
 
@@ -506,6 +523,13 @@ export default function Reviews() {
           <option value="not_approved">Not approved</option>
           <option value="failed">Approval failed</option>
           <option value="superseded">Approval superseded</option>
+          <option value="not_needed">No approval needed</option>
+        </NativeSelect>
+        <NativeSelect className="w-auto" aria-label="Merged during the review" value={f.ended} onChange={set("ended")}>
+          <option value="">Any merge timing</option>
+          <option value="merged">Merged before the review finished</option>
+          <option value="closed">Closed before the review finished</option>
+          <option value="any">Merged or closed during the review</option>
         </NativeSelect>
         <Input className="w-40" aria-label="Label" placeholder="Label, e.g. type::bug" value={labelQ} onChange={(e) => setLabelQ(e.target.value)} />
         <NativeSelect className="w-auto" aria-label="Finding severity" value={f.severity} onChange={set("severity")}>
@@ -610,6 +634,11 @@ export default function Reviews() {
                         {superseded(j) ? "superseded" : j.state}
                       </StateBadge>
                       <ApprovalMark a={j.approval} />
+                      {j.ended && (
+                        <StateBadge kind="warn" className="ml-1" title={`The merge request was ${j.ended} while this review ran: its findings were posted after that`}>
+                          {j.ended} during review
+                        </StateBadge>
+                      )}
                       {j.explanation ? (
                         <Sub className="line-clamp-2" title={j.explanation.summary + (j.explanation.fix ? " " + j.explanation.fix : "") + " (details for the raw response)"}>
                           {j.explanation.title}: {j.explanation.summary}

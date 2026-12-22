@@ -81,6 +81,11 @@ type Result struct {
 	// (Approval "stale").
 	Stale       bool
 	CurrentHead string
+	// Ended is "merged" or "closed" when the merge request was merged or
+	// closed while the review ran (code-review-bot issue #84: JSON
+	// merged_during_review / closed_during_review); the CLI then reports
+	// Approval "not_needed".
+	Ended string
 	// Diagram: the review drew (or kept) a flow diagram; DiagramTokens is
 	// what drawing it cost (in and out); DiagramNote why none was drawn.
 	Diagram       bool
@@ -280,6 +285,8 @@ func ParseOutput(kind string, stdout []byte) (*Result, error) {
 		ApprovalR  string          `json:"approval_reason"`
 		Stale      bool            `json:"stale"`
 		CurHead    string          `json:"current_head_sha"`
+		MergedDR   bool            `json:"merged_during_review"`
+		ClosedDR   bool            `json:"closed_during_review"`
 		Usage      struct {
 			InputTokens  int `json:"InputTokens"`
 			OutputTokens int `json:"OutputTokens"`
@@ -315,6 +322,12 @@ func ParseOutput(kind string, stdout []byte) (*Result, error) {
 	res.Partial, res.TooLarge = len(v.Errors) > 0, v.TooLarge
 	res.Approval, res.ApprovalReason = v.Approval, v.ApprovalR
 	res.Stale, res.CurrentHead = v.Stale, v.CurHead
+	switch {
+	case v.MergedDR:
+		res.Ended = "merged"
+	case v.ClosedDR:
+		res.Ended = "closed"
+	}
 	d := bytes.TrimSpace(v.Diagram)
 	res.Diagram = len(d) > 0 && string(d) != "null"
 	res.DiagramTokens, res.DiagramNote = v.DiagramUsage.InputTokens+v.DiagramUsage.OutputTokens, v.DiagramNote

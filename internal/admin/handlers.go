@@ -1468,6 +1468,10 @@ func (a *Admin) apiListReviews(w http.ResponseWriter, r *http.Request, s *store.
 	f.Severity, f.Category = strings.TrimSpace(q.Get("severity")), strings.TrimSpace(q.Get("category"))
 	f.Approval = q.Get("approval") // approved, withdrawn, ...
 	f.Label = strings.TrimSpace(q.Get("label"))
+	switch e := q.Get("ended"); e { // merged before the review finished (issue #218)
+	case store.EndedMerged, store.EndedClosed, "any":
+		f.Ended = e
+	}
 	jobs, err := a.store.ListJobs(r.Context(), f)
 	if err != nil {
 		a.serverError(w, err)
