@@ -55,6 +55,8 @@ var operateRoutes = map[string]bool{
 	"POST /admin/api/repo-labels": true,
 	// The same for every repository under a rule.
 	"POST /admin/api/label-coverage": true,
+	// Posts nothing: shows what label settings would pick.
+	"POST /admin/api/label-test": true,
 }
 
 var adminOnlyRoutes = map[string]bool{

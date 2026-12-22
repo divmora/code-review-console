@@ -271,3 +271,38 @@ func TestIssueLabelsRequeue(t *testing.T) {
 		t.Errorf("task: %+v", got)
 	}
 }
+
+// TestLabelTestJob: a label test runs the CLI on the merge request without
+// posting, keeps its picks in the result only, and survives a restart.
+func TestLabelTestJob(t *testing.T) {
+	raw := json.RawMessage(`{"labels":{"suggested":[{"name":"type::bug"}]},"preview":true}`)
+	e := newIssueEnv(t, config.Overrides{}, &executor.Result{Raw: raw, Labels: []string{"type::bug"}, TokensIn: 10, TokensOut: 2, LabelsTokens: 12, Model: "m"})
+	ref := vcs.Ref{Platform: vcs.GitLab, Host: e.gl, Repo: "team/app", Number: 4}
+	ov := &config.Overrides{Labels: &config.Labels{Mode: config.LabelsSuggest, Allow: []string{"type::*"}}}
+	if err := e.s.TestLabels(context.Background(), ref, ov, "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(e.s.queue.Snapshot().Recent) == 1 })
+	rec := e.s.queue.Snapshot().Recent[0]
+	if rec.Kind != store.KindLabelTest || rec.State != Done || rec.RequestedBy != "alice@example.com" || rec.Labels != nil || rec.TokensIn != 10 || string(rec.Result) != string(raw) {
+		t.Errorf("record: %+v", rec)
+	}
+	e.fx.mu.Lock()
+	task := e.fx.tasks[len(e.fx.tasks)-1]
+	e.fx.mu.Unlock()
+	if task.Kind != "labels" || task.Post || !strings.HasSuffix(task.URL, "/team/app/-/merge_requests/4") {
+		t.Errorf("task: %+v", task)
+	}
+	p := payloadFor(store.KindLabelTest, target{}, ref)
+	p.By, p.Overrides = "alice@example.com", ov
+	if err := e.s.requeue(store.QueuedJob{ID: "x"}, p); err != nil {
+		t.Errorf("requeue: %v", err)
+	}
+	waitFor(t, func() bool { return len(e.s.queue.Snapshot().Recent) == 2 })
+	if len(e.posts) != 0 {
+		t.Errorf("posted %v", e.posts)
+	}
+	if err := e.s.TestLabels(context.Background(), vcs.Ref{Platform: vcs.GitLab, Host: "unknown.example", Repo: "a/b", Number: 1}, ov, "x"); err == nil {
+		t.Error("a host the console doesn't know")
+	}
+}

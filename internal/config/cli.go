@@ -31,6 +31,10 @@ const LabelRulesCLIVersion = "0.15.0"
 // IssueLabelsCLIVersion is the first CLI with "codereview labels ISSUE_URL".
 const IssueLabelsCLIVersion = "0.15.0"
 
+// LabelTestCLIVersion is the first CLI whose "codereview labels" takes a
+// pull request URL, to show what the label settings would pick.
+const LabelTestCLIVersion = "0.16.0"
+
 // ConfigPolicyCLIVersion is the first CLI that takes the approval rule and
 // the @bot command footer from its config file (review.approve,
 // review.commands) and no longer has --approve-block, --approve-min-score,

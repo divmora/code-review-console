@@ -228,6 +228,12 @@ func (e *env) do(t *testing.T, method, path, csrf string, body any) (int, []byte
 type fakeReviewer struct {
 	refs     []vcs.Ref
 	labelled []string // issues, as "ref by"
+	tested   []config.Overrides
+}
+
+func (f *fakeReviewer) TestLabels(_ context.Context, _ vcs.Ref, ov *config.Overrides, _ string) error {
+	f.tested = append(f.tested, *ov)
+	return nil
 }
 
 func (f *fakeReviewer) LabelIssueNow(_ context.Context, ref vcs.Ref, by string) error {
