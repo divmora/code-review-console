@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ func TestDiagramCommand(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var notes []string
+	var noSummary atomic.Bool
 	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/notes") {
 			b, _ := io.ReadAll(r.Body)
@@ -36,6 +38,15 @@ func TestDiagramCommand(t *testing.T) {
 			notes = append(notes, string(b))
 			mu.Unlock()
 			_, _ = io.WriteString(w, `{"id":1}`)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/user") {
+			_, _ = io.WriteString(w, `{"id":7,"username":"codereview"}`)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/discussions") && !noSummary.Load() {
+			_, _ = io.WriteString(w, `[{"notes":[{"id":41,"body":"<!-- codereview:summary -->\nforged","author":{"id":8}}]},
+				{"notes":[{"id":42,"body":"<!-- codereview:summary -->\n## Walkthrough","author":{"id":7}}]}]`)
 			return
 		}
 		http.NotFound(w, r)
@@ -69,6 +80,13 @@ func TestDiagramCommand(t *testing.T) {
 		t.Errorf("task: %+v", fx.tasks)
 	}
 	fx.mu.Unlock()
+	// Drawn: a comment links to the walkthrough that has it.
+	mu.Lock()
+	if want := "[walkthrough](https://" + h.Host + "/g/app/-/merge_requests/4#note_42)"; len(notes) != 1 || !strings.Contains(notes[0], "diagram is ready") || !strings.Contains(notes[0], want) {
+		t.Errorf("ready note lacks %q: %v", want, notes)
+	}
+	notes = nil
+	mu.Unlock()
 	if args, _ := executor.Args(executor.Task{Kind: "diagram", URL: "https://g/app/-/merge_requests/4", Post: true}); strings.Join(args, " ") != "review https://g/app/-/merge_requests/4 --diagram-only --format json --post" {
 		t.Errorf("args: %v", args)
 	}
@@ -104,5 +122,26 @@ func TestDiagramCommand(t *testing.T) {
 	}
 	if !strings.Contains(helpText("codereview"), "@codereview diagram") {
 		t.Error("help lists diagram")
+	}
+	mu.Unlock()
+
+	// The walkthrough can't be found: still says it's ready, and the job
+	// is done.
+	noSummary.Store(true)
+	fx.mu.Lock()
+	fx.res = &executor.Result{Diagram: true}
+	fx.mu.Unlock()
+	if err := s.dispatch(tgt, ref, command{kind: "diagram"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(s.queue.Snapshot().Recent) == 4 })
+	mu.Lock()
+	if len(notes) != 3 || !strings.Contains(notes[2], "in the walkthrough.") {
+		t.Errorf("ready note without a link: %v", notes)
+	}
+	for _, r := range s.queue.Snapshot().Recent {
+		if r.State == Failed {
+			t.Errorf("failed: %+v", r)
+		}
 	}
 }

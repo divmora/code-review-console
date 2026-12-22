@@ -657,7 +657,8 @@ func (s *Server) enqueueAnswerWith(tgt target, ref vcs.Ref, question string, ov 
 
 // enqueueDiagram runs "@bot diagram": the flow diagram for the current
 // head, drawn from the last review and put in the walkthrough, without
-// reviewing again (issue #161). An admin's "Flow diagram: off" refuses it.
+// reviewing again (issue #161), then a comment that links to it. An
+// admin's "Flow diagram: off" refuses it.
 func (s *Server) enqueueDiagram(tgt target, ref vcs.Ref, ov *config.Overrides, id string) error {
 	p := payloadFor("diagram", tgt, ref)
 	p.Overrides, p.Trigger = ov, "command"
@@ -699,9 +700,42 @@ func (s *Server) enqueueDiagram(tgt target, ref vcs.Ref, ov *config.Overrides, i
 				rep.Note = firstNonEmpty(res.DiagramNote, "no flow to draw")
 				return tgt.client.PostComment(ctx, pr, "ℹ️ No flow diagram: "+rep.Note+".")
 			}
+			// The CLI edits the walkthrough, which notifies nobody: say it's
+			// there. The diagram is posted, so a failure here doesn't fail
+			// the job (a retry would draw it again).
+			where := "walkthrough"
+			if u := s.summaryURL(ctx, tgt, pr); u != "" {
+				where = "[walkthrough](" + u + ")"
+			}
+			if err := tgt.client.PostComment(ctx, pr, "🧭 The flow diagram is ready: open **Changed flow** in the "+where+"."); err != nil {
+				s.logger.Warn("could not post that the flow diagram is ready", "pr", ref.String(), "error", err)
+			}
 			return nil
 		},
 	}, p, id)
+}
+
+// summaryURL links to the bot's summary comment (the walkthrough), or is ""
+// when it can't be found.
+func (s *Server) summaryURL(ctx context.Context, tgt target, pr *vcs.PR) string {
+	st, err := tgt.client.BotState(ctx, pr)
+	if err != nil {
+		s.logger.Debug("could not find the walkthrough comment", "pr", pr.String(), "error", err)
+		return ""
+	}
+	u := webURL(pr.Ref)
+	if st == nil || st.SummaryID == "" || u == "" {
+		return ""
+	}
+	switch pr.Platform {
+	case vcs.GitHub:
+		return u + "#issuecomment-" + st.SummaryID
+	case vcs.GitLab:
+		return u + "#note_" + st.SummaryID
+	case vcs.Bitbucket:
+		return u + "#comment-" + st.SummaryID
+	}
+	return ""
 }
 
 func (s *Server) postHelp(tgt target, ref vcs.Ref) error {
