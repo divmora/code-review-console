@@ -30,7 +30,12 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags "-s -w -X github.com/divmora/code-review-console/internal/version.Version=${VERSION}" \
     -o /out/code-review-console ./cmd/console
 
-FROM debian:bookworm-slim
+# git fetches the pull request's head for each local review (checkout.sh);
+# ca-certificates is for HTTPS to code hosts and providers.
+# Ubuntu, like code-review-bot's image: it ships security fixes for git that
+# Debian stable lacks (e.g. CVE-2026-105437). `apt-get upgrade` pulls in fixes
+# published after the base image was built.
+FROM ubuntu:26.04
 ARG VERSION=0.0.0-dev
 LABEL org.opencontainers.image.title="code-review-console" \
       org.opencontainers.image.description="Divmora Code Review Console: webhooks, queue, executors and admin UI for code-review-bot" \
@@ -38,7 +43,8 @@ LABEL org.opencontainers.image.title="code-review-console" \
       org.opencontainers.image.source="https://github.com/divmora/code-review-console" \
       org.opencontainers.image.licenses="Elastic-2.0" \
       org.opencontainers.image.vendor="DIVMORA Technologies"
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends ca-certificates git \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home /home/app --create-home app
 COPY --from=builder /out/code-review-console /usr/local/bin/code-review-console
