@@ -17,6 +17,8 @@ export type Labels = {
   mode?: "off" | "suggest" | "apply";
   allow?: string[];
   suggest_only?: string[];
+  deny?: string[]; // never used, wins over allow (code-review-bot 0.15.0)
+  require?: Record<string, string[]>; // label -> companions it needs (0.15.0)
   max?: number;
   instructions?: string;
 };

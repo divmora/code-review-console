@@ -17,6 +17,11 @@ func TestLabelsOverride(t *testing.T) {
 		{Labels{Mode: "sometimes"}, false},
 		{Labels{Max: 11}, false},
 		{Labels{Allow: []string{" "}}, false},
+		{Labels{Deny: []string{"type::ignore"}, Require: map[string][]string{"type::bug": {"bug::*"}}}, true},
+		{Labels{Deny: []string{""}}, false},
+		{Labels{Require: map[string][]string{"type::bug": {}}}, false},
+		{Labels{Require: map[string][]string{" ": {"bug::*"}}}, false},
+		{Labels{Require: map[string][]string{"type::bug": {" "}}}, false},
 		{Labels{Instructions: strings.Repeat("x", 4001)}, false},
 	} {
 		l := c.l
@@ -29,6 +34,10 @@ func TestLabelsOverride(t *testing.T) {
 	got := base.Merge(&Labels{Mode: "apply", SuggestOnly: []string{"priority::*"}})
 	if got.Mode != "apply" || got.Allow[0] != "type::*" || got.SuggestOnly[0] != "priority::*" || got.Max != 3 || base.Mode != "suggest" {
 		t.Errorf("merge: %+v (base %+v)", got, base)
+	}
+	rules := base.Merge(&Labels{Deny: []string{"type::ignore"}, Require: map[string][]string{"type::bug": {"bug::*"}}})
+	if got := rules.Merge(&Labels{Deny: []string{"x"}}); got.Deny[0] != "x" || len(got.Require) != 1 || got.Mode != "suggest" || !got.HasRules() || base.HasRules() {
+		t.Errorf("merge rules: %+v", got)
 	}
 	if (*Labels)(nil).Merge(&Labels{}) != nil || base.Merge(nil) != base {
 		t.Error("empty levels change nothing")

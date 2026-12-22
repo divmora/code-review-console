@@ -47,6 +47,19 @@ func TestLabelSettings(t *testing.T) {
 	if code != 200 || !bytes.Contains(body, []byte(`"labels":{"mode":"apply","allow":["type::*"],"suggest_only":["priority::*"],"max":3}`)) {
 		t.Errorf("0.8.0: %d %s", code, body)
 	}
+	// Deny patterns and companion rules need 0.15.0.
+	rules := map[string]any{"deny": []string{"type::ignore"}, "require": map[string]any{"type::bug": []string{"bug::*"}}}
+	put := func() (int, []byte) {
+		return e.do(t, "PUT", path, csrf, map[string]any{"mode": "enabled", "settings": map[string]any{"labels": rules}})
+	}
+	e.adm.Executor = execsettings.New(config.Executor{Type: "docker", Docker: config.DockerExecutor{Image: "ghcr.io/divmora/code-review-bot:0.14.0"}}, e.st)
+	if code, body := put(); code != 400 || !bytes.Contains(body, []byte("companion rules need code-review-bot 0.15.0")) {
+		t.Errorf("rules on 0.14.0: %d %s", code, body)
+	}
+	e.adm.Executor = execsettings.New(config.Executor{Type: "docker", Docker: config.DockerExecutor{Image: "ghcr.io/divmora/code-review-bot:0.15.0"}}, e.st)
+	if code, body := put(); code != 200 || !bytes.Contains(body, []byte(`"labels":{"deny":["type::ignore"],"require":{"type::bug":["bug::*"]}}`)) {
+		t.Errorf("rules on 0.15.0: %d %s", code, body)
+	}
 	if code, _ := e.do(t, "PUT", path, csrf, map[string]any{"mode": "enabled", "settings": map[string]any{"labels": map[string]any{"mode": "always"}}}); code != 400 {
 		t.Errorf("invalid mode: %d", code)
 	}

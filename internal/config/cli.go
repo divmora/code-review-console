@@ -24,6 +24,10 @@ const DiagramCLIVersion = "0.7.0"
 // override). Older CLIs reject the key, like "diagram".
 const LabelsCLIVersion = "0.8.0"
 
+// LabelRulesCLIVersion is the first CLI with labels.deny and
+// labels.require. Older CLIs reject the keys, so every review would fail.
+const LabelRulesCLIVersion = "0.15.0"
+
 // ConfigPolicyCLIVersion is the first CLI that takes the approval rule and
 // the @bot command footer from its config file (review.approve,
 // review.commands) and no longer has --approve-block, --approve-min-score,

@@ -5,7 +5,8 @@ import { fmtNum } from "./format";
 // answers cut off at max_tokens, and every model call. 0.12.1 adds
 // cross_checked: "X is missing" findings that another changed file answers,
 // posted as questions. 0.14.0 adds prompt-cache tokens per call
-// (cache_read_tokens, cache_write_tokens) and prompt_layout. Older results have
+// (cache_read_tokens, cache_write_tokens) and prompt_layout. 0.15.0 names the
+// rule that left a label out (labels.skipped). Older results have
 // none of it, and the sections are left out.
 
 type ScoreBasis = {
@@ -54,6 +55,24 @@ export function ScoreBases({ r }: { r: any }) {
       ))}
       {mix && <p>New findings by severity: {mixText || "none"}</p>}
     </div>
+  );
+}
+
+// LabelsLeftOut lists the labels the model picked that a rule left out, with
+// the reason (skipped[].rule comes from code-review-bot 0.15.0).
+export function LabelsLeftOut({ r }: { r: any }) {
+  const skipped: { label: string; rule?: string; reason: string }[] = (r?.labels?.skipped ?? []).filter((s: any) => s.label && s.rule);
+  if (!skipped.length) return null;
+  return (
+    <p className="text-xs text-muted-foreground">
+      Labels left out:{" "}
+      {skipped.map((s, i) => (
+        <span key={i}>
+          {i > 0 && " · "}
+          <span className="text-foreground">{s.label}</span> ({s.reason.replace(/`/g, "")})
+        </span>
+      ))}
+    </p>
   );
 }
 

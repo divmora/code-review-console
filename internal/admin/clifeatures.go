@@ -43,7 +43,8 @@ func (a *Admin) checkModelCLI(ctx context.Context, m config.ModelProfile) error 
 // checkCLIFeatures refuses review settings the Executor's code-review-bot
 // release can't take: older CLIs reject override keys they don't know, so
 // every review would fail. A flow diagram (issue #161) needs 0.7.0, labels
-// (issue #162) 0.8.0. Unknown versions (the local executor, latest, a
+// (issue #162) 0.8.0, and their deny patterns and companion rules (issue
+// #221) 0.15.0. Unknown versions (the local executor, latest, a
 // digest) are allowed.
 func (a *Admin) checkCLIFeatures(ctx context.Context, o *config.Overrides) error {
 	if o == nil {
@@ -55,6 +56,9 @@ func (a *Admin) checkCLIFeatures(ctx context.Context, o *config.Overrides) error
 	}
 	if !o.Labels.Empty() {
 		need = append(need, cliNeed{"labels", config.LabelsCLIVersion})
+	}
+	if o.Labels.HasRules() {
+		need = append(need, cliNeed{"label deny patterns and companion rules", config.LabelRulesCLIVersion})
 	}
 	return a.requireCLI(ctx, need...)
 }

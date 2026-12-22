@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Tags } from "lucide-react";
+import { Plus, Tags, X } from "lucide-react";
 import { get, post } from "./api";
 import type { Labels, Repo } from "./types";
 import { errMsg, Field, FormGrid, NativeSelect, Sub } from "./ui";
@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 // Label suggestions in review settings (issue #162). The patterns work as
 // the CLI matches them: * any run of characters, ? one, case-insensitive,
-// anything else literal; suggest-only wins over allow.
+// anything else literal; deny wins over suggest-only, which wins over allow.
 
 export function labelGlob(pattern: string, name: string): boolean {
   const p = pattern.trim();
@@ -25,8 +25,9 @@ export function labelGlob(pattern: string, name: string): boolean {
 }
 
 // labelUse is how the patterns treat a label: set (allowed), suggest
-// (suggest only) or "" (never used).
-export function labelUse(name: string, allow: string[], suggestOnly: string[]): "set" | "suggest" | "" {
+// (suggest only), never (denied) or "" (no pattern matches: not used).
+export function labelUse(name: string, allow: string[], suggestOnly: string[], deny: string[]): "set" | "suggest" | "never" | "" {
+  if (deny.some((p) => labelGlob(p, name))) return "never";
   if (suggestOnly.some((p) => labelGlob(p, name))) return "suggest";
   if (allow.some((p) => labelGlob(p, name))) return "set";
   return "";
@@ -44,18 +45,23 @@ export const parsePatterns = (s: string) =>
     .filter(Boolean);
 
 export function labelsChip(l?: Labels): string | null {
-  if (!l?.mode) return l && (l.allow || l.suggest_only) ? "label patterns" : null;
+  if (!l?.mode) return l && (l.allow || l.suggest_only || l.deny || l.require) ? "label patterns" : null;
   return "labels " + l.mode;
 }
 
 // LabelFields edits the labels block. The text fields hold one pattern
-// per line (or comma-separated).
-export type LabelForm = { mode: string; allow: string; suggestOnly: string; max: string; instructions: string };
+// per line (or comma-separated). require has a row per label with its
+// companions, comma-separated.
+type Companion = { label: string; needs: string };
+export type LabelForm = { mode: string; allow: string; suggestOnly: string; deny: string; require: Companion[]; max: string; instructions: string };
+type PatternKey = "allow" | "suggestOnly" | "deny";
 
 export const labelForm = (l?: Labels): LabelForm => ({
   mode: l?.mode ?? "",
   allow: (l?.allow ?? []).join("\n"),
   suggestOnly: (l?.suggest_only ?? []).join("\n"),
+  deny: (l?.deny ?? []).join("\n"),
+  require: Object.entries(l?.require ?? {}).map(([label, needs]) => ({ label, needs: needs.join(", ") })),
   max: l?.max ? String(l.max) : "",
   instructions: l?.instructions ?? "",
 });
@@ -67,16 +73,28 @@ export function labelsOf(f: LabelForm): Labels | undefined {
   const so = parsePatterns(f.suggestOnly);
   if (allow.length) l.allow = allow;
   if (so.length) l.suggest_only = so;
+  const deny = parsePatterns(f.deny);
+  if (deny.length) l.deny = deny;
+  // A half-filled row is sent as it is, so the server says what is missing.
+  const require = new Map<string, string[]>();
+  for (const r of f.require) {
+    const label = r.label.trim();
+    const needs = parsePatterns(r.needs);
+    if (label || needs.length) require.set(label, [...new Set([...(require.get(label) ?? []), ...needs])]);
+  }
+  if (require.size) l.require = Object.fromEntries(require);
   if (Number(f.max) > 0) l.max = Number(f.max);
   if (f.instructions.trim()) l.instructions = f.instructions.trim();
   return Object.keys(l).length ? l : undefined;
 }
 
 export function LabelFields({ value, onChange, repo }: { value: LabelForm; onChange: (f: LabelForm) => void; repo?: RepoRef }) {
-  const set = (k: keyof LabelForm) => (v: string) => onChange({ ...value, [k]: v });
+  const set = (k: Exclude<keyof LabelForm, "require">) => (v: string) => onChange({ ...value, [k]: v });
   const allow = parsePatterns(value.allow);
   const so = parsePatterns(value.suggestOnly);
-  const addTo = (k: "allow" | "suggestOnly", p: string) => {
+  const deny = parsePatterns(value.deny);
+  const setRow = (i: number, r: Partial<Companion>) => onChange({ ...value, require: value.require.map((x, j) => (j === i ? { ...x, ...r } : x)) });
+  const addTo = (k: PatternKey, p: string) => {
     const cur = parsePatterns(value[k]);
     if (!cur.some((x) => x.toLowerCase() === p.toLowerCase())) onChange({ ...value, [k]: [...cur, p].join("\n") });
   };
@@ -106,11 +124,35 @@ export function LabelFields({ value, onChange, repo }: { value: LabelForm; onCha
         <Field label="Suggest only" hint={<Sub>Shown in the walkthrough, never set, even in Apply mode, for example <code>priority::*</code>.</Sub>}>
           <Textarea rows={3} placeholder="priority::*" value={value.suggestOnly} onChange={(e) => set("suggestOnly")(e.target.value)} />
         </Field>
+        <Field label="Never use" hint={<Sub>Left out even when an allowed pattern matches, for example <code>type::ignore</code>. Needs code-review-bot 0.15.0 or later.</Sub>}>
+          <Textarea rows={3} placeholder="type::ignore" value={value.deny} onChange={(e) => set("deny")(e.target.value)} />
+        </Field>
+        <div className="grid content-start gap-1.5 lg:col-span-2" role="group" aria-label="Labels that go together">
+          <span className="text-xs font-medium text-muted-foreground">Labels that go together</span>
+          {value.require.map((r, i) => (
+            <div key={i} className="flex items-center gap-1.5">
+              <Input className="min-w-0" aria-label={`Label ${i + 1}`} placeholder="type::bug" value={r.label} onChange={(e) => setRow(i, { label: e.target.value })} />
+              <span className="shrink-0 text-xs text-muted-foreground">needs one</span>
+              <Input className="min-w-0" aria-label={`Companions of label ${i + 1}`} placeholder="bug::*" value={r.needs} onChange={(e) => setRow(i, { needs: e.target.value })} />
+              <Button type="button" variant="ghost" size="icon" aria-label={`Remove rule ${i + 1}`} onClick={() => onChange({ ...value, require: value.require.filter((_, j) => j !== i) })}>
+                <X />
+              </Button>
+            </div>
+          ))}
+          <div>
+            <Button type="button" variant="outline" size="sm" onClick={() => onChange({ ...value, require: [...value.require, { label: "", needs: "" }] })}>
+              <Plus /> Add rule
+            </Button>
+          </div>
+          <Sub>
+            The label is used only with one label matching the pattern, and those only with it. Separate several patterns with commas: one label of each. Companions must be allowed too. None: inherit. Needs code-review-bot 0.15.0 or later.
+          </Sub>
+        </div>
       </FormGrid>
       <Field label="Label instructions">
         <Textarea rows={2} maxLength={4000} placeholder="For example: type::maintenance is for refactors and dependency bumps" value={value.instructions} onChange={(e) => set("instructions")(e.target.value)} />
       </Field>
-      <LabelPicker repo={repo} allow={allow} suggestOnly={so} onAdd={addTo} />
+      <LabelPicker repo={repo} allow={allow} suggestOnly={so} deny={deny} onAdd={addTo} />
     </div>
   );
 }
@@ -121,7 +163,10 @@ type Listed = { listable: boolean; labels: { name: string; description?: string 
 
 // LabelPicker reads a repository's labels from the code host (with the
 // bot's token) and shows which ones the patterns allow.
-function LabelPicker({ repo, allow, suggestOnly, onAdd }: { repo?: RepoRef; allow: string[]; suggestOnly: string[]; onAdd: (k: "allow" | "suggestOnly", p: string) => void }) {
+function LabelPicker({ repo, allow, suggestOnly, deny, onAdd }: { repo?: RepoRef; allow: string[]; suggestOnly: string[]; deny: string[]; onAdd: (k: PatternKey, p: string) => void }) {
+  const [as, setAs] = useState<PatternKey>("allow");
+  const verb = { allow: "Allow", suggestOnly: "Suggest only", deny: "Never use" }[as];
+  const done = { allow: "set", suggestOnly: "suggest", deny: "never" }[as];
   const [open, setOpen] = useState(false);
   const [repos, setRepos] = useState<Repo[]>([]);
   const [pick, setPick] = useState(repo?.path ? `${repo.platform}:${repo.host}/${repo.path}` : "");
@@ -157,7 +202,7 @@ function LabelPicker({ repo, allow, suggestOnly, onAdd }: { repo?: RepoRef; allo
     }
     return [...g.entries()].sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
   }, [res]);
-  const used = (res?.labels ?? []).filter((l) => labelUse(l.name, allow, suggestOnly)).length;
+  const used = (res?.labels ?? []).filter((l) => ["set", "suggest"].includes(labelUse(l.name, allow, suggestOnly, deny))).length;
   if (!open) {
     return (
       <div>
@@ -190,23 +235,31 @@ function LabelPicker({ repo, allow, suggestOnly, onAdd }: { repo?: RepoRef; allo
       {res?.listable && (
         <>
           <Sub>
-            {res.labels.length} labels; the patterns use {used}. <Badge variant="default">set</Badge> allowed · <Badge variant="secondary">suggest</Badge> suggest only · click a label to allow it, or a scope to allow all of it.
+            {res.labels.length} labels; the patterns use {used}. <Badge variant="default">set</Badge> allowed · <Badge variant="secondary">suggest</Badge> suggest only · <Badge variant="destructive">never</Badge> never used
           </Sub>
+          <label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            Click a label, or a scope for all of it, to
+            <NativeSelect className="w-auto" value={as} onChange={(e) => setAs(e.target.value as PatternKey)}>
+              <option value="allow">allow it</option>
+              <option value="suggestOnly">suggest it only</option>
+              <option value="deny">never use it</option>
+            </NativeSelect>
+          </label>
           <div className="grid max-h-72 gap-2 overflow-y-auto">
             {groups.map(([scope, ls]) => (
               <div key={scope || "-"} className="flex flex-wrap items-center gap-1.5">
                 {scope ? (
-                  <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 font-mono text-xs" title={`Allow ${scope}::*`} onClick={() => onAdd("allow", scope + "::*")}>
+                  <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 font-mono text-xs" title={`${verb}: ${scope}::*`} onClick={() => onAdd(as, scope + "::*")}>
                     {scope}::*
                   </Button>
                 ) : (
                   <span className="px-1.5 text-xs text-muted-foreground">unscoped</span>
                 )}
                 {ls.map((l) => {
-                  const u = labelUse(l.name, allow, suggestOnly);
+                  const u = labelUse(l.name, allow, suggestOnly, deny);
                   return (
-                    <button type="button" key={l.name} title={l.description || "Allow " + l.name} onClick={() => !u && onAdd("allow", l.name)}>
-                      <Badge variant={u === "set" ? "default" : u === "suggest" ? "secondary" : "outline"} className={u ? "" : "text-muted-foreground"}>
+                    <button type="button" key={l.name} title={l.description || verb + ": " + l.name} onClick={() => u !== done && onAdd(as, l.name)}>
+                      <Badge variant={u === "set" ? "default" : u === "suggest" ? "secondary" : u === "never" ? "destructive" : "outline"} className={u ? "" : "text-muted-foreground"}>
                         {l.name}
                       </Badge>
                     </button>
