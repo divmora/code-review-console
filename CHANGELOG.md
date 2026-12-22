@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.21.0](https://github.com/divmora/code-review-console/compare/v0.20.0...v0.21.0) (2026-12-22)
+
+
+### Features
+
+* **labels:** set deny patterns and companion rules, bundle code-review-bot 0.15.0 ([#225](https://github.com/divmora/code-review-console/issues/225)) ([2cf0850](https://github.com/divmora/code-review-console/commit/2cf08501b93e89fcbcb0a8ca5c6ac726009a9d51))
+* **models:** add the prompt-cost settings of code-review-bot 0.14.0 ([#222](https://github.com/divmora/code-review-console/issues/222)) ([7881663](https://github.com/divmora/code-review-console/commit/78816631faf250d8a84e8fa85f5c5bd51f6ce5b4))
+
+
+### Bug Fixes
+
+* **docker:** move the image to Ubuntu 26.04 for security fixes ([#224](https://github.com/divmora/code-review-console/issues/224)) ([60c279a](https://github.com/divmora/code-review-console/commit/60c279a12b4fcad858829f999a5c2a9ac0d1d573))
+* **hosts:** retry calls that meet a GitLab token as it is renewed ([#219](https://github.com/divmora/code-review-console/issues/219)) ([86c0406](https://github.com/divmora/code-review-console/commit/86c0406881d86e2f13c3acefbb1baed8d0c401c6))
+* **reviews:** don't report a merge during the review as an approval error ([#223](https://github.com/divmora/code-review-console/issues/223)) ([b0e1b56](https://github.com/divmora/code-review-console/commit/b0e1b567c9d4abd67105a9bd1da3f0ad3df23b5d)), refs [#218](https://github.com/divmora/code-review-console/issues/218)
+
 ## [0.20.0](https://github.com/divmora/code-review-console/compare/v0.19.0...v0.20.0) (2026-12-16)
 
 
