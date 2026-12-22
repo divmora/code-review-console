@@ -546,7 +546,7 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 			rep.Note = "partial review"
 		case res.Ended != "" || res.Approval == "not_needed":
 			// Merged or closed while the review ran (code-review-bot
-			// after 0.14.0, its issue #84): the findings were posted, nothing to approve.
+			// 0.15.0, its issue #84): the findings were posted, nothing to approve.
 			s.endedDuringReview(ctx, ref, rep, res.Ended, res.ApprovalReason)
 		case res.Approval == "failed" && approvalSuperseded(tgt.host.Platform, ref.Repo, res.ApprovalReason):
 			// The code host refused to approve the reviewed head because a

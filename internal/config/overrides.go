@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -45,12 +47,19 @@ type Overrides struct {
 // on the PR). Only labels the project already has and Allow matches are
 // used; SuggestOnly ones are shown but never set. Patterns are globs
 // ("type::*") or exact names, case-insensitive.
+//
+// Deny ones are never used, whatever Allow matches. Require pairs a label
+// (the key, a pattern too) with companions: it needs exactly one label
+// matching each, and they are only used with it. Both need code-review-bot
+// 0.15.0 (LabelRulesCLIVersion).
 type Labels struct {
-	Mode         string   `json:"mode,omitempty"`
-	Allow        []string `json:"allow,omitempty"`
-	SuggestOnly  []string `json:"suggest_only,omitempty"`
-	Max          int      `json:"max,omitempty"`
-	Instructions string   `json:"instructions,omitempty"`
+	Mode         string              `json:"mode,omitempty"`
+	Allow        []string            `json:"allow,omitempty"`
+	SuggestOnly  []string            `json:"suggest_only,omitempty"`
+	Deny         []string            `json:"deny,omitempty"`
+	Require      map[string][]string `json:"require,omitempty"`
+	Max          int                 `json:"max,omitempty"`
+	Instructions string              `json:"instructions,omitempty"`
 }
 
 // Label modes.
@@ -65,7 +74,12 @@ const MaxLabels = 10
 
 // Empty reports whether no field is set.
 func (l *Labels) Empty() bool {
-	return l == nil || (l.Mode == "" && l.Allow == nil && l.SuggestOnly == nil && l.Max == 0 && l.Instructions == "")
+	return l == nil || (l.Mode == "" && l.Allow == nil && l.SuggestOnly == nil && !l.HasRules() && l.Max == 0 && l.Instructions == "")
+}
+
+// HasRules reports whether the keys that need LabelRulesCLIVersion are set.
+func (l *Labels) HasRules() bool {
+	return l != nil && (len(l.Deny) > 0 || len(l.Require) > 0)
 }
 
 // Merge writes the set fields of over onto a copy of l, as the CLI
@@ -87,6 +101,12 @@ func (l *Labels) Merge(over *Labels) *Labels {
 	if over.SuggestOnly != nil {
 		out.SuggestOnly = over.SuggestOnly
 	}
+	if over.Deny != nil {
+		out.Deny = over.Deny
+	}
+	if over.Require != nil {
+		out.Require = over.Require
+	}
 	if over.Max > 0 {
 		out.Max = over.Max
 	}
@@ -105,10 +125,20 @@ func (l *Labels) validate() error {
 	if l.Max < 0 || l.Max > MaxLabels {
 		return fmt.Errorf("labels: at most %d labels per pull request", MaxLabels)
 	}
-	if len(l.Allow)+len(l.SuggestOnly) > 200 {
+	patterns := slices.Concat(l.Allow, l.SuggestOnly, l.Deny)
+	for _, p := range slices.Sorted(maps.Keys(l.Require)) {
+		if strings.TrimSpace(p) == "" {
+			return fmt.Errorf("labels: a companion rule has no label")
+		}
+		if len(l.Require[p]) == 0 {
+			return fmt.Errorf("labels: the companion rule for %q names no companion", p)
+		}
+		patterns = append(append(patterns, p), l.Require[p]...)
+	}
+	if len(patterns) > 200 {
 		return fmt.Errorf("labels: at most 200 patterns")
 	}
-	for _, p := range append(append([]string{}, l.Allow...), l.SuggestOnly...) {
+	for _, p := range patterns {
 		if strings.TrimSpace(p) == "" || len(p) > 255 {
 			return fmt.Errorf("labels: label pattern %q is empty or too long", p)
 		}

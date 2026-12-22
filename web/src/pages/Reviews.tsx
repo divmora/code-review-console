@@ -7,7 +7,7 @@ import { useQueryState } from "../urlstate";
 import { ExplainedError, type Explanation } from "../hosterr";
 import { ago, fmtDur, fmtNum, fmtDateTime, utcTitle } from "../format";
 import { Empty, errMsg, Locked, NativeSelect, Note, Panel, SidePanel, StateBadge, Sub, Toolbar, useFeature, useMe, useToast } from "../ui";
-import { RunInfo, ScoreBases } from "../reviewinfo";
+import { LabelsLeftOut, RunInfo, ScoreBases } from "../reviewinfo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -291,6 +291,7 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
           {d.labels.length ? <>Labels: <LabelBadges labels={d.labels} applied={d.labels_applied} /> {d.labels_applied?.length ? <span>filled: set on the merge request</span> : null}</> : "No label picked."}
         </div>
       )}
+      <LabelsLeftOut r={r} />
       {job.kind.includes("review") && (
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => onRerun(false)}>
