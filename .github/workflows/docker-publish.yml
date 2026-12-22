@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   ci-cd:
-    uses: divmora/.github/.github/workflows/docker-publish.yml@main
+    uses: divmora/.github/.github/workflows/docker-publish.yml@claude/project-thread-t8pp6w
     with:
       enable-go-quality: true
       # The admin UI isn't committed: build it before lint and tests.
