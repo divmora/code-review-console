@@ -28,6 +28,9 @@ const LabelsCLIVersion = "0.8.0"
 // labels.require. Older CLIs reject the keys, so every review would fail.
 const LabelRulesCLIVersion = "0.15.0"
 
+// IssueLabelsCLIVersion is the first CLI with "codereview labels ISSUE_URL".
+const IssueLabelsCLIVersion = "0.15.0"
+
 // ConfigPolicyCLIVersion is the first CLI that takes the approval rule and
 // the @bot command footer from its config file (review.approve,
 // review.commands) and no longer has --approve-block, --approve-min-score,

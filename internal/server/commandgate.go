@@ -101,7 +101,11 @@ func (s *Server) commandAllowed(ctx context.Context, tgt target, ref vcs.Ref, cm
 	okAll := okPR && g.allow("author|"+ref.Host+"|"+author, perAuthorPerHour, now)
 	g.mu.Unlock()
 	if !okPR || !okAll {
-		limit := fmt.Sprintf("%d an hour on this merge request", perPRPerHour)
+		where := "merge request"
+		if cmd.issue {
+			where = "issue"
+		}
+		limit := fmt.Sprintf("%d an hour on this %s", perPRPerHour, where)
 		if okPR {
 			limit = fmt.Sprintf("%d an hour", perAuthorPerHour)
 		}
@@ -174,6 +178,10 @@ func (s *Server) gateCommand(ctx context.Context, tgt target, ref vcs.Ref, cmd c
 		go func() {
 			c, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
+			if cmd.issue {
+				_ = postIssueComment(c, tgt, ref, notice)
+				return
+			}
 			_ = tgt.client.PostComment(c, &vcs.PR{Ref: ref}, notice)
 		}()
 	}

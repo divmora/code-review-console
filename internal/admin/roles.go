@@ -53,6 +53,8 @@ var operateRoutes = map[string]bool{
 	"POST /admin/api/credentials/{cid}/test": true,
 	// Reads a repository's labels with the bot's token (the label picker).
 	"POST /admin/api/repo-labels": true,
+	// The same for every repository under a rule.
+	"POST /admin/api/label-coverage": true,
 }
 
 var adminOnlyRoutes = map[string]bool{

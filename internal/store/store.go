@@ -1108,6 +1108,8 @@ var migrations = []string{
 	// 30: reviews of merge requests merged or closed while they ran
 	// (issue #218).
 	lateMergesSQL,
+	// 31: issues labelled (issue #221).
+	issueLabelsSQL,
 }
 
 // approvalSQL adds jobs.approval and job_metrics.approvals, filled in
@@ -2749,7 +2751,11 @@ func (p *Postgres) ListJobs(ctx context.Context, f JobFilter) ([]Job, error) {
 	if f.State != "" {
 		add("state = $%d", f.State)
 	}
-	if f.Kind != "" {
+	switch f.Kind {
+	case "":
+	case KindMR:
+		add("kind <> $%d", KindLabels)
+	default:
 		add("kind = $%d", f.Kind)
 	}
 	if f.BeforeID > 0 {

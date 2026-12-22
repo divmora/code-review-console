@@ -36,13 +36,13 @@ type Job = {
 
 // LabelBadges are a review's labels; set ones are filled. onPick filters
 // the list by a label.
-function LabelBadges({ labels, applied, onPick }: { labels?: string[]; applied?: string[]; onPick?: (l: string) => void }) {
+function LabelBadges({ labels, applied, on = "merge request", onPick }: { labels?: string[]; applied?: string[]; on?: string; onPick?: (l: string) => void }) {
   if (!labels?.length) return null;
   const set = new Set((applied ?? []).map((l) => l.toLowerCase()));
   return (
     <span className="inline-flex flex-wrap gap-1">
       {labels.map((l) => (
-        <button type="button" key={l} title={(set.has(l.toLowerCase()) ? "Set on the merge request" : "Suggested") + (onPick ? " · show reviews with this label" : "")}
+        <button type="button" key={l} title={(set.has(l.toLowerCase()) ? "Set on the " + on : "Suggested") + (onPick ? " · show reviews with this label" : "")}
           onClick={(e) => { e.stopPropagation(); onPick?.(l); }} disabled={!onPick}>
           <Badge variant={set.has(l.toLowerCase()) ? "default" : "outline"} className="px-1.5 py-0 text-[11px] font-normal">{l}</Badge>
         </button>
@@ -203,6 +203,8 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
   }
   const v = r?.verification;
   const ex = d.explanation;
+  const issue = d.kind === "labels"; // a job about an issue: no findings or files
+  const thing = issue ? "issue" : "merge request";
   return (
     <div className="grid gap-5 text-sm">
       {ex && <ExplainedError e={ex} raw={d.error || d.note} />}
@@ -212,7 +214,9 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
           <pre className="font-mono text-xs whitespace-pre-wrap text-destructive">{d.error}</pre>
         </div>
       )}
-      {r ? (
+      {issue ? (
+        d.note && !ex && <p className="text-muted-foreground">{d.note}</p>
+      ) : r ? (
         <>
           {r.stale && (
             <div className="rounded-md border p-3 text-muted-foreground">
@@ -282,16 +286,33 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
       )}
       <Separator />
       <p className="text-xs text-muted-foreground">
-        Model {d.model || "—"} · {d.comments} comments · {d.files} files
+        Model {d.model || "—"}
+        {!issue && <> · {d.comments} comments · {d.files} files</>}
         {d.diagram && <> · flow diagram{d.diagram_tokens ? " (" + fmtNum(d.diagram_tokens) + " tokens)" : " (kept from the last review)"}</>}
-        {d.labels && <> · labels{d.labels_tokens ? " (" + fmtNum(d.labels_tokens) + " tokens)" : d.labels.length ? " (kept from the last review)" : ""}</>}
+        {d.labels && <> · labels{d.labels_tokens ? " (" + fmtNum(d.labels_tokens) + " tokens)" : d.labels.length ? (issue ? " (kept from last time)" : " (kept from the last review)") : ""}</>}
       </p>
       {d.labels && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          {d.labels.length ? <>Labels: <LabelBadges labels={d.labels} applied={d.labels_applied} /> {d.labels_applied?.length ? <span>filled: set on the merge request</span> : null}</> : "No label picked."}
+          {d.labels.length ? <>Labels: <LabelBadges labels={d.labels} applied={d.labels_applied} on={thing} /> {d.labels_applied?.length ? <span>filled: set on the {thing}</span> : null}</> : "No label picked."}
         </div>
       )}
       <LabelsLeftOut r={r} />
+      {issue && !!r?.labels?.suggested?.some((p: any) => p.reason) && (
+        <ul className="grid gap-1 text-xs text-muted-foreground">
+          {r.labels.suggested.map((p: any) => (
+            <li key={p.name}>
+              <span className="text-foreground">{p.name}</span>: {p.reason}
+            </li>
+          ))}
+        </ul>
+      )}
+      {issue && (
+        <div>
+          <Button variant="outline" onClick={() => onRerun(false)}>
+            Pick labels again
+          </Button>
+        </div>
+      )}
       {job.kind.includes("review") && (
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => onRerun(false)}>
@@ -502,6 +523,8 @@ export default function Reviews() {
           <option value="">Any kind</option>
           <option value="review">Review</option>
           <option value="full review">Full review</option>
+          <option value="labels">Issue labels</option>
+          <option value="mr">All but issue labels</option>
           <option value="answer">Answer</option>
           <option value="help">Help</option>
           <option value="learn">Learn</option>
@@ -510,6 +533,7 @@ export default function Reviews() {
         <NativeSelect className="w-auto" aria-label="Trigger" value={f.trigger} onChange={set("trigger")}>
           <option value="">Any trigger</option>
           <option value="push">Push</option>
+          <option value="issue">Issue</option>
           <option value="command">Command</option>
           <option value="reply">Reply</option>
           <option value="ui">Admin panel</option>
@@ -622,12 +646,12 @@ export default function Reviews() {
                       </Sub>
                       {!!j.labels?.length && (
                         <div className="mt-1">
-                          <LabelBadges labels={j.labels} applied={j.labels_applied} onPick={(l) => setF({ label: l })} />
+                          <LabelBadges labels={j.labels} applied={j.labels_applied} on={j.kind === "labels" ? "issue" : undefined} onPick={(l) => setF({ label: l })} />
                         </div>
                       )}
                     </TableCell>
                     <TableCell>
-                      <div>{j.kind}</div>
+                      <div>{j.kind === "labels" ? "issue labels" : j.kind}</div>
                       <Sub>{j.trigger + (j.requested_by ? " · " + j.requested_by : "")}</Sub>
                     </TableCell>
                     <TableCell className="max-w-64 whitespace-normal">
@@ -687,7 +711,7 @@ export default function Reviews() {
         open={!!openJob}
         onClose={() => setOpen(null)}
         title={openJob ? `${openJob.repo} #${openJob.number}` : ""}
-        description={openJob ? `${openJob.kind} · ${openJob.trigger} · ${openJob.state} · ${ago(openJob.finished)}` : undefined}
+        description={openJob ? `${openJob.kind === "labels" ? "issue labels" : openJob.kind} · ${openJob.trigger} · ${openJob.state} · ${ago(openJob.finished)}` : undefined}
       >
         {openJob && <Detail key={openJob.id} job={openJob} onRerun={(isFull) => rerun(openJob, isFull)} />}
       </SidePanel>

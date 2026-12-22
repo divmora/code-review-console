@@ -573,7 +573,11 @@ func (s *Server) seen(ctx context.Context, platform, host, path string) {
 
 // meta builds the dashboard description of a job.
 func meta(ref vcs.Ref, kind, trigger string) Meta {
-	return Meta{Kind: kind, Platform: ref.Platform, Host: ref.Host, Repo: ref.Repo, Number: ref.Number, URL: webURL(ref), Trigger: trigger}
+	u := webURL(ref)
+	if kind == store.KindLabels { // about an issue
+		u = issueURL(ref)
+	}
+	return Meta{Kind: kind, Platform: ref.Platform, Host: ref.Host, Repo: ref.Repo, Number: ref.Number, URL: u, Trigger: trigger}
 }
 
 // gate decides whether a repository is reviewed and returns its admin
@@ -682,6 +686,8 @@ type command struct {
 	question string
 	// author and sourceRef identify a "remember" command's comment.
 	author, sourceRef string
+	// issue: the comment is on an issue, not a pull request.
+	issue bool
 	// authorID is the author's account ID where the host needs it to look
 	// up their access (Bitbucket); "" elsewhere.
 	authorID string
@@ -714,6 +720,19 @@ func parseCommand(bot, body string) (command, bool) {
 	}
 	q := strings.TrimSpace(body[:loc[0]] + " " + rest)
 	return command{kind: "ask", question: q}, true
+}
+
+// parseIssueCommand finds "@bot labels" in a comment on an issue, the only
+// command issues take. mentioned is whether the bot is named at all.
+func parseIssueCommand(bot, body string) (cmd command, ok, mentioned bool) {
+	c, mentioned := parseCommand(bot, body)
+	if c.kind == "ask" {
+		switch strings.ToLower(strings.TrimRight(c.question, ".!? \n")) {
+		case "labels", "label":
+			return command{kind: store.KindLabels, issue: true}, true, true
+		}
+	}
+	return command{}, false, mentioned
 }
 
 // isBotOutput detects the bot's own comments so it never replies to itself.

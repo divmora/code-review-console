@@ -225,7 +225,15 @@ func (e *env) do(t *testing.T, method, path, csrf string, body any) (int, []byte
 	return resp.StatusCode, b
 }
 
-type fakeReviewer struct{ refs []vcs.Ref }
+type fakeReviewer struct {
+	refs     []vcs.Ref
+	labelled []string // issues, as "ref by"
+}
+
+func (f *fakeReviewer) LabelIssueNow(_ context.Context, ref vcs.Ref, by string) error {
+	f.labelled = append(f.labelled, ref.String()+" "+by)
+	return nil
+}
 
 func (f *fakeReviewer) ReviewNow(_ context.Context, ref vcs.Ref, full bool, by string) error {
 	if ref.Host == "unknown.example" {

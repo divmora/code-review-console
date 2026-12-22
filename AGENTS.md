@@ -52,6 +52,10 @@ Changing this contract means changing the bot's CLI too; keep them in step.
 - **Job isolation**: the local executor starts from a clean env (never the console's DB URL,
   OIDC secret or GitHub App key); Docker passes secret values via the client env, not argv;
   Kubernetes Secrets are deleted after the run (owner reference as backstop).
+- **Issues are not merge requests** (issue #221): a `store.KindLabels` job's number is an issue's, and
+  GitLab numbers the two separately. Give such jobs their own queue key and URL (`issueLabelsKey`,
+  `issueURL`), comment with `postIssueComment` (never `Client.PostComment`), and keep them out of
+  merge request counts. `Overrides.LabelIssues` is the console's own: `ForCLI` drops it from jobs.
 - **One review per PR at a time**; pending jobs for a PR merge (full review wins). A running review
   is stopped only when a push names a newer head than the automatic review it runs for (issue #188:
   `Job.Supersedes`, recorded as skipped); reviews asked for by command or from the admin panel, and

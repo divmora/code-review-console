@@ -37,9 +37,25 @@ type Overrides struct {
 	// repository's .codereview.yaml). Set fields win over the lower
 	// levels. Needs code-review-bot 0.8.0 (LabelsCLIVersion).
 	Labels *Labels `json:"labels,omitempty"`
+	// LabelIssues also labels the repository's issues, with the same Labels
+	// settings (issue #221; nil or false: only pull requests). The console
+	// decides it: ForCLI leaves it out, since the CLI rejects keys it
+	// doesn't know. Needs code-review-bot 0.15.0 (IssueLabelsCLIVersion).
+	LabelIssues *bool `json:"label_issues,omitempty"`
 	// Learnings are team decisions attached by the console per job (from
 	// its learnings store); they are not set in the admin UI's repo form.
 	Learnings []Learning `json:"learnings,omitempty"`
+}
+
+// ForCLI is o without the settings only the console reads, as a job gets
+// it (nil for nil).
+func (o *Overrides) ForCLI() *Overrides {
+	if o == nil {
+		return nil
+	}
+	c := *o
+	c.LabelIssues = nil
+	return &c
 }
 
 // Labels are label suggestions as the CLI expects them (its "labels"
@@ -80,6 +96,34 @@ func (l *Labels) Empty() bool {
 // HasRules reports whether the keys that need LabelRulesCLIVersion are set.
 func (l *Labels) HasRules() bool {
 	return l != nil && (len(l.Deny) > 0 || len(l.Require) > 0)
+}
+
+// CoveredBy reports whether have (an issue's labels) already holds a label
+// in every scope the patterns pick from, so there is nothing left to pick.
+// It is false when that can't be told from the patterns alone: none are
+// set here (the repository's .codereview.yaml may have them), or one is
+// unscoped or has a wildcard in its scope.
+func (l *Labels) CoveredBy(have []string) bool {
+	if l == nil || len(l.Allow) == 0 {
+		return false
+	}
+	scope := func(s string) string {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if i := strings.LastIndex(s, "::"); i > 0 {
+			return s[:i]
+		}
+		return ""
+	}
+	set := map[string]bool{}
+	for _, h := range have {
+		set[scope(h)] = true
+	}
+	for _, p := range slices.Concat(l.Allow, l.SuggestOnly) {
+		if s := scope(p); s == "" || strings.ContainsAny(s, "*?") || !set[s] {
+			return false
+		}
+	}
+	return true
 }
 
 // Merge writes the set fields of over onto a copy of l, as the CLI

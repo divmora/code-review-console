@@ -22,8 +22,8 @@ import (
 // Task is one CLI invocation.
 type Task struct {
 	ID   string // unique, used for container/Job names
-	Kind string // "review", "diagram", "ask" or "validate"
-	URL  string // pull/merge request web URL
+	Kind string // "review", "diagram", "labels", "ask", "learn" or "validate"
+	URL  string // pull/merge request web URL (an issue's for "labels")
 
 	Full     bool // review every file, ignore previous reviews
 	Auto     bool // apply auto_review rules (push-triggered)
@@ -100,6 +100,11 @@ type Result struct {
 	LabelsApplied []string
 	LabelsRemoved []string
 	LabelsTokens  int
+	// LabelsCovered (kind "labels") says the issue already had a label in
+	// every scope, so the model wasn't asked; Warnings what went wrong
+	// without failing the run, such as labels the host refused to set.
+	LabelsCovered bool
+	Warnings      []string
 	// Unreadable is set when the CLI succeeded but its result couldn't be
 	// read in full (see parseMerged); the counts are a best effort.
 	Unreadable string
@@ -205,6 +210,13 @@ func Args(t Task) ([]string, error) {
 			args = append(args, "--post")
 		}
 		return args, nil
+	case "labels":
+		// Picks labels for an issue (CLI 0.15.0+).
+		args := []string{"labels", t.URL, "--format", "json"}
+		if t.Post {
+			args = append(args, "--post")
+		}
+		return args, nil
 	case "validate":
 		// Checks the job config and overrides with the binary that runs reviews.
 		return []string{"config", "validate", "--format", "json"}, nil
@@ -256,6 +268,8 @@ func ParseOutput(kind string, stdout []byte) (*Result, error) {
 	case "ask":
 		res.Answer = strings.TrimSpace(string(stdout))
 		return res, nil
+	case "labels":
+		return parseIssueLabels(stdout)
 	case "validate", "learn":
 		out := bytes.TrimSpace(stdout)
 		if !json.Valid(out) {
@@ -343,6 +357,49 @@ func ParseOutput(kind string, stdout []byte) (*Result, error) {
 	res.LabelsTokens = v.LabelsUsage.InputTokens + v.LabelsUsage.OutputTokens
 	if sc := v.Scores; !res.Skipped && sc != nil && in1to100(sc.Quality) && in1to100(sc.Security) && in1to100(sc.Maintainability) {
 		res.Scores = sc
+	}
+	return res, nil
+}
+
+// parseIssueLabels reads the output of "codereview labels". Unlike a
+// review's, its "posted" is a boolean.
+func parseIssueLabels(stdout []byte) (*Result, error) {
+	out := bytes.TrimSpace(stdout)
+	if len(out) == 0 {
+		return nil, errors.New("codereview produced no output")
+	}
+	var v struct {
+		Skipped    bool   `json:"skipped"`
+		SkipReason string `json:"skip_reason"`
+		Covered    bool   `json:"covered"`
+		Model      string `json:"model"`
+		Labels     *struct {
+			Mode      string `json:"mode"`
+			Suggested []struct {
+				Name string `json:"name"`
+			} `json:"suggested"`
+			Applied []string `json:"applied"`
+			Removed []string `json:"removed"`
+		} `json:"labels"`
+		Usage struct {
+			InputTokens  int `json:"InputTokens"`
+			OutputTokens int `json:"OutputTokens"`
+		} `json:"usage"`
+		Errors []string `json:"errors"`
+	}
+	if err := json.Unmarshal(out, &v); err != nil {
+		return nil, fmt.Errorf("parse codereview output: %w", err)
+	}
+	res := &Result{Raw: json.RawMessage(out), Skipped: v.Skipped, SkipReason: v.SkipReason, LabelsCovered: v.Covered, Model: v.Model,
+		TokensIn: v.Usage.InputTokens, TokensOut: v.Usage.OutputTokens, Warnings: v.Errors}
+	res.LabelsTokens = res.TokensIn + res.TokensOut
+	if l := v.Labels; l != nil {
+		res.LabelsMode, res.LabelsApplied, res.LabelsRemoved, res.Labels = l.Mode, l.Applied, l.Removed, []string{}
+		for _, p := range l.Suggested {
+			if p.Name != "" {
+				res.Labels = append(res.Labels, p.Name)
+			}
+		}
 	}
 	return res, nil
 }

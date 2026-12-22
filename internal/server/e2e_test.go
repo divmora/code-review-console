@@ -14,9 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/divmora/code-review-bot/pkg/vcs"
 	"github.com/divmora/code-review-console/internal/config"
 	"github.com/divmora/code-review-console/internal/ee/license/licensetest"
 	"github.com/divmora/code-review-console/internal/executor"
+	"github.com/divmora/code-review-console/internal/hosts"
 	"github.com/divmora/code-review-console/internal/models"
 	"github.com/divmora/code-review-console/internal/store/storetest"
 )
@@ -84,7 +86,7 @@ const e2ePatch = "@@ -1,3 +1,5 @@\n package app\n \n-func A() {}\n+func A() {\n+
 
 func runE2E(t *testing.T, exec executor.Executor) {
 	var mu sync.Mutex
-	var reviews, notes []string
+	var reviews, notes, issueNotes, issueLabels []string
 	var authSeen []string
 	gh := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -107,6 +109,20 @@ func runE2E(t *testing.T, exec executor.Executor) {
 		case r.Method == "POST" && r.URL.Path == "/repos/o/r/issues/7/comments":
 			notes = append(notes, string(body))
 			_, _ = io.WriteString(w, `{"id":1}`)
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/9":
+			_, _ = io.WriteString(w, `{"title":"Crash on save","body":"It panics.","state":"open","html_url":"https://github.com/o/r/issues/9","user":{"login":"dev"},"labels":[]}`)
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r":
+			_, _ = io.WriteString(w, `{"default_branch":"main"}`)
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/labels":
+			_, _ = io.WriteString(w, `[{"name":"type::bug"},{"name":"type::feature"}]`)
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/9/comments":
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == "POST" && r.URL.Path == "/repos/o/r/issues/9/labels":
+			issueLabels = append(issueLabels, string(body))
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == "POST" && r.URL.Path == "/repos/o/r/issues/9/comments":
+			issueNotes = append(issueNotes, string(body))
+			_, _ = io.WriteString(w, `{"id":2}`)
 		default:
 			w.WriteHeader(404)
 		}
@@ -119,6 +135,9 @@ func runE2E(t *testing.T, exec executor.Executor) {
 		content := `{"summary":"Adds A.","cohorts":[],"effort":1,"poem":""}`
 		if strings.Contains(req.Messages[0].Content, "doing a code review") {
 			content = `{"files":[{"path":"app.go","summary":"A panics."}],"comments":[{"path":"app.go","start_line":4,"end_line":4,"severity":"major","category":"bug","title":"panic in library code","body":"Return an error.","confidence":0.9}]}`
+		}
+		if strings.Contains(req.Messages[0].Content, "You pick labels for an issue") {
+			content = `{"labels":[{"name":"type::bug","reason":"crash on save"}]}`
 		}
 		b, _ := json.Marshal(content)
 		_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"content":%s}}],"usage":{"prompt_tokens":42,"completion_tokens":7}}`, b)
@@ -189,5 +208,26 @@ func runE2E(t *testing.T, exec executor.Executor) {
 	full, err := st.GetJob(context.Background(), jobs[0].ID)
 	if err != nil || !strings.Contains(string(full.Result), "panic in library code") {
 		t.Errorf("result not stored: %v %s", err, full.Result)
+	}
+
+	// An issue's labels, picked by "codereview labels" (issue #221).
+	mu.Unlock()
+	ref := vcs.Ref{Platform: vcs.GitHub, Host: "github.com", Repo: "o/r", Number: 9}
+	tgt := s.githubTarget(s.hosts.Enabled(hosts.GitHub)[0], 0, ref.Repo)
+	on := true
+	ov := &config.Overrides{LabelIssues: &on, Labels: &config.Labels{Mode: config.LabelsApply, Allow: []string{"type::*"}}}
+	if err := s.enqueueIssueLabels(tgt, ref, issueLabelOpts{Overrides: ov}, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	for deadline = time.Now().Add(60 * time.Second); len(s.queue.Snapshot().Recent) < 2 && time.Now().Before(deadline); {
+		time.Sleep(200 * time.Millisecond)
+	}
+	mu.Lock()
+	rec = s.queue.Snapshot().Recent[0]
+	if rec.Kind != "labels" || rec.State != Done || strings.Join(rec.LabelsApplied, ",") != "type::bug" || rec.TokensIn != 42 || rec.LabelsTokens != 49 {
+		t.Errorf("issue labels: %+v", rec)
+	}
+	if len(issueLabels) != 1 || !strings.Contains(issueLabels[0], "type::bug") || len(issueNotes) != 1 || !strings.Contains(issueNotes[0], "crash on save") {
+		t.Errorf("issue: labels %v, comments %v", issueLabels, issueNotes)
 	}
 }

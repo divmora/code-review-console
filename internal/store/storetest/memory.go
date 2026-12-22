@@ -726,7 +726,7 @@ func jobMatches(j store.Job, f store.JobFilter) bool {
 	return (f.Platform == "" || j.Platform == f.Platform) && (f.Repo == "" || strings.EqualFold(j.Repo, f.Repo)) &&
 		(f.Host == "" || strings.EqualFold(j.Host, f.Host)) &&
 		(f.RepoLike == "" || strings.Contains(strings.ToLower(j.Repo), strings.ToLower(f.RepoLike))) &&
-		(f.State == "" || j.State == f.State) && (f.Kind == "" || j.Kind == f.Kind) && (f.Trigger == "" || j.Trigger == f.Trigger) &&
+		(f.State == "" || j.State == f.State) && (f.Kind == "" || j.Kind == f.Kind || f.Kind == store.KindMR && j.Kind != store.KindLabels) && (f.Trigger == "" || j.Trigger == f.Trigger) &&
 		(f.From.IsZero() || !j.Finished.Before(f.From)) && (f.To.IsZero() || j.Finished.Before(f.To)) &&
 		(f.BeforeID == 0 || j.ID < f.BeforeID) && scoreMatches(j, f) && findingMatches(j, f) &&
 		(f.Approval == "" || j.Approval == f.Approval) &&
@@ -1345,7 +1345,7 @@ func (m *Memory) Impact(_ context.Context, f store.ImpactFilter) (*store.Impact,
 	}
 	prs, repos, cats := map[string]bool{}, map[string]bool{}, map[string]int{}
 	diagrams := map[string]bool{}
-	labelPRs := map[string]map[string]bool{}
+	labelPRs, labelIssues, issues := map[string]map[string]bool{}, map[string]map[string]bool{}, map[string]bool{}
 	byRepoReviews, byRepoFindings := map[store.RepoCount]int{}, map[store.RepoCount]int{}
 	first := map[string]store.Job{}
 	// Findings count once per merge request, from the first run that
@@ -1371,11 +1371,18 @@ func (m *Memory) Impact(_ context.Context, f store.ImpactFilter) (*store.Impact,
 			diagrams[pr] = true
 		}
 		if j.State == "done" {
+			by := labelPRs
+			if j.Kind == store.KindLabels {
+				by = labelIssues
+			}
 			for _, l := range j.Labels {
-				if labelPRs[l] == nil {
-					labelPRs[l] = map[string]bool{}
+				if by[l] == nil {
+					by[l] = map[string]bool{}
 				}
-				labelPRs[l][pr] = true
+				by[l][pr] = true
+				if j.Kind == store.KindLabels {
+					issues[pr] = true
+				}
 			}
 		}
 		pt := point(j.Finished)
@@ -1422,6 +1429,14 @@ func (m *Memory) Impact(_ context.Context, f store.ImpactFilter) (*store.Impact,
 			return out.ByLabel[a].PRs > out.ByLabel[b].PRs
 		}
 		return out.ByLabel[a].Label < out.ByLabel[b].Label
+	})
+	out.IssuesLabelled, out.IssuesByLabel = len(issues), []store.IssueLabelCount{}
+	for l, set := range labelIssues {
+		out.IssuesByLabel = append(out.IssuesByLabel, store.IssueLabelCount{Label: l, Issues: len(set)})
+	}
+	sort.Slice(out.IssuesByLabel, func(a, b int) bool {
+		x, y := out.IssuesByLabel[a], out.IssuesByLabel[b]
+		return x.Issues > y.Issues || x.Issues == y.Issues && x.Label < y.Label
 	})
 	var lat []int64
 	for _, j := range first {

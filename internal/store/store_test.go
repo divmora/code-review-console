@@ -1516,6 +1516,27 @@ func TestLabelJobs(t *testing.T) {
 	if got["type::bug"] != 1 || got["type::feature"] != 1 || got["component::database"] != 1 || got["priority::high"] != 1 || len(got) != 4 {
 		t.Errorf("by label: %+v", im.ByLabel)
 	}
+
+	// Issues are counted apart, even with a merge request's number.
+	for _, n := range []int{1, 1, 7} {
+		if _, err := p.InsertJob(ctx, Job{Kind: KindLabels, Platform: "gitlab", Host: "g.example", Repo: "team/app", Number: n, State: "done",
+			Enqueued: at, Started: at, Finished: at, Labels: []string{"type::bug"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, err := p.Impact(ctx, ImpactFilter{From: at.Truncate(24 * time.Hour), To: at.Truncate(24*time.Hour).AddDate(0, 0, 1), Granularity: Daily})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.IssuesLabelled != 2 || len(after.IssuesByLabel) != 1 || after.IssuesByLabel[0] != (IssueLabelCount{Label: "type::bug", Issues: 2}) {
+		t.Errorf("issues: %d %+v", after.IssuesLabelled, after.IssuesByLabel)
+	}
+	if len(after.ByLabel) != len(im.ByLabel) || after.PRsReviewed != im.PRsReviewed || after.ReviewRuns != im.ReviewRuns {
+		t.Errorf("issues changed the merge request counts: %+v", after)
+	}
+	if jobs, _ := p.ListJobs(ctx, JobFilter{Label: "type::bug", Kind: KindMR, Limit: 10}); len(jobs) != 2 {
+		t.Errorf("merge request jobs: %d", len(jobs))
+	}
 }
 
 func TestOutcomes(t *testing.T) {

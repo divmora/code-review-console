@@ -254,6 +254,9 @@ func Merge(base, over config.Overrides) config.Overrides {
 	if over.Diagram != nil {
 		out.Diagram = over.Diagram
 	}
+	if over.LabelIssues != nil {
+		out.LabelIssues = over.LabelIssues
+	}
 	out.Labels = out.Labels.Merge(over.Labels)
 	if out.Labels.Empty() {
 		out.Labels = nil // an empty block would still reach CLIs that reject the key

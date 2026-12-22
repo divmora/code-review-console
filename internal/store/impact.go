@@ -25,6 +25,14 @@ import (
 // Severities are the finding severities, most severe first.
 var Severities = []string{"critical", "major", "minor", "nitpick"}
 
+// KindLabels is the job that picks labels for an issue (issue #221): its
+// Number is an issue's, which GitLab numbers apart from merge requests.
+const KindLabels = "labels"
+
+// KindMR as JobFilter.Kind selects every job about a merge request: all
+// but KindLabels.
+const KindMR = "mr"
+
 // IsReview reports whether a finished job counts as a review run.
 func IsReview(j Job) bool {
 	return (j.Kind == "review" || j.Kind == "full review") && j.State == "done"
@@ -176,8 +184,12 @@ type Impact struct {
 	PRsWithDiagram int `json:"prs_with_diagram"`
 	// ByLabel counts merge requests by the project labels reviews picked
 	// (issue #162), most first; at most maxImpactLabels.
-	ByLabel  []LabelCount `json:"by_label"`
-	Findings int          `json:"findings"`
+	ByLabel []LabelCount `json:"by_label"`
+	// IssuesLabelled are issues a label was picked for (suggested or set)
+	// in the period, and IssuesByLabel how many per label (issue #221).
+	IssuesLabelled int               `json:"issues_labelled"`
+	IssuesByLabel  []IssueLabelCount `json:"issues_by_label"`
+	Findings       int               `json:"findings"`
 	// BySeverity is critical, major, minor, nitpick and other.
 	BySeverity map[string]int `json:"by_severity"`
 	ByCategory []FindingCount `json:"by_category"`
@@ -391,6 +403,25 @@ type LabelCount struct {
 	PRs   int    `json:"prs"`
 }
 
+// IssueLabelCount is how many issues got a label.
+type IssueLabelCount struct {
+	Label  string `json:"label"`
+	Issues int    `json:"issues"`
+}
+
+// issueLabelsSQL adds a table of the issues that got each label, by day,
+// for Impact (migration 31, issue #221).
+const issueLabelsSQL = `
+	CREATE TABLE issue_label_days (
+		day      date NOT NULL,
+		platform text NOT NULL,
+		host     text NOT NULL,
+		repo     text NOT NULL,
+		number   integer NOT NULL,
+		label    text NOT NULL,
+		PRIMARY KEY (day, platform, host, repo, number, label)
+	);`
+
 // maxImpactLabels bounds Impact's labels.
 const maxImpactLabels = 200
 
@@ -433,9 +464,13 @@ func recordImpact(ctx context.Context, tx pgx.Tx, j Job) error {
 		}
 	}
 	if j.State == "done" {
+		table := "pr_label_days"
+		if j.Kind == KindLabels {
+			table = "issue_label_days"
+		}
 		for _, l := range j.Labels {
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO pr_label_days (day, platform, host, repo, number, label) VALUES (($1::timestamptz AT TIME ZONE 'UTC')::date, $2, $3, lower($4), $5, $6)
+				INSERT INTO `+table+` (day, platform, host, repo, number, label) VALUES (($1::timestamptz AT TIME ZONE 'UTC')::date, $2, $3, lower($4), $5, $6)
 				ON CONFLICT DO NOTHING`, j.Finished, j.Platform, j.Host, j.Repo, j.Number, l); err != nil {
 				return err
 			}
@@ -532,6 +567,22 @@ func (p *Postgres) Impact(ctx context.Context, f ImpactFilter) (*Impact, error) 
 	}
 	lrows.Close()
 	if err := lrows.Err(); err != nil {
+		return nil, err
+	}
+	if err := p.pool.QueryRow(ctx, `
+		SELECT count(DISTINCT (platform, host, repo, number))
+		FROM issue_label_days WHERE day >= ($1::timestamptz AT TIME ZONE 'UTC')::date AND day < ($2::timestamptz AT TIME ZONE 'UTC')::date`, f.From, f.To).
+		Scan(&out.IssuesLabelled); err != nil {
+		return nil, err
+	}
+	irows, err := p.pool.Query(ctx, `
+		SELECT label, count(DISTINCT (platform, host, repo, number)) AS issues
+		FROM issue_label_days WHERE day >= ($1::timestamptz AT TIME ZONE 'UTC')::date AND day < ($2::timestamptz AT TIME ZONE 'UTC')::date
+		GROUP BY label ORDER BY issues DESC, label LIMIT $3`, f.From, f.To, maxImpactLabels)
+	if err != nil {
+		return nil, err
+	}
+	if out.IssuesByLabel, err = pgx.AppendRows([]IssueLabelCount{}, irows, pgx.RowToStructByPos[IssueLabelCount]); err != nil {
 		return nil, err
 	}
 	var median *float64

@@ -21,6 +21,8 @@ type Impact = {
   scored: number; quality_sum: number; security_sum: number; maintainability_sum: number;
   trend: ImpactPoint[]; top_by_reviews: Count[]; top_by_findings: Count[];
   by_label?: { label: string; prs: number }[];
+  issues_labelled?: number;
+  issues_by_label?: { label: string; issues: number }[];
   outcomes?: Outcomes;
   // Merge requests merged before their review finished (issue #218).
   late_merges?: LateMerges;
@@ -167,11 +169,10 @@ function Tile({ value, label, sub, to }: { value: string; label: string; sub?: s
   );
 }
 
-// LabelSection counts merge requests by the labels reviews picked, for one
+// LabelSection counts merge requests or issues by the labels picked, for one
 // scope at a time ("type" for type::bug, type::feature …), as "MRs by type"
 // or "database changes" (a component:: scope).
-function LabelSection({ d }: { d: Impact }) {
-  const rows = d.by_label ?? [];
+function LabelSection({ d, title, description, rows, kind }: { d: Impact; title: string; description: string; rows: { label: string; n: number }[]; kind: string }) {
   const scopes = Array.from(new Set(rows.map((r) => (r.label.lastIndexOf("::") > 0 ? r.label.slice(0, r.label.lastIndexOf("::")) : ""))))
     .sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
   const [scope, setScope] = useState<string | null>(null);
@@ -179,7 +180,7 @@ function LabelSection({ d }: { d: Impact }) {
   if (!rows.length) return null;
   const shown = rows.filter((r) => (cur === "" ? r.label.lastIndexOf("::") <= 0 : r.label.startsWith(cur + "::")));
   return (
-    <Section title="Merge requests by label" description="The project labels reviews picked (suggested or set), one scope at a time.">
+    <Section title={title} description={description}>
       {scopes.length > 1 && (
         <NativeSelect className="w-auto" aria-label="Label scope" value={cur} onChange={(e) => setScope(e.target.value)}>
           {scopes.map((sc) => (
@@ -189,7 +190,7 @@ function LabelSection({ d }: { d: Impact }) {
           ))}
         </NativeSelect>
       )}
-      <Bars rows={shown.map((r) => [cur ? r.label.slice(cur.length + 2) : r.label, r.prs, undefined, reviewsLink(d, { label: r.label })] as [string, number, string?, string?])} />
+      <Bars rows={shown.map((r) => [cur ? r.label.slice(cur.length + 2) : r.label, r.n, undefined, reviewsLink(d, { label: r.label, kind })] as [string, number, string?, string?])} />
     </Section>
   );
 }
@@ -387,6 +388,7 @@ export default function ImpactPage() {
             <Tile value={d.outcomes && rated(d.outcomes) ? pct(d.outcomes.fixed, rated(d.outcomes)) : "–"} label="Acceptance rate"
               sub={d.outcomes && rated(d.outcomes) ? `${fmtNum(d.outcomes.fixed)} of ${fmtNum(rated(d.outcomes))} findings fixed · ${pct(d.outcomes.resolved + d.outcomes.disputed, rated(d.outcomes))} dismissed` : "of findings on merge requests closed in this period"} />
             <Tile value={d.scored ? scoreKinds.map(([k]) => Math.round((scoreAvg as any)[k] || 0)).join(" / ") : "–"} label="Avg scores (Q / S / M)" sub={d.scored ? fmtNum(d.scored) + " scored reviews" : undefined} />
+            {!!d.issues_labelled && <Tile value={fmtNum(d.issues_labelled)} label="Issues labelled" sub="labels suggested or set" to={reviewsLink(d, { kind: "labels", state: "done" })} />}
             <Tile value={fmtNum(d.approvals || 0)} label="Approvals by the bot" sub="merge requests approved on the code host" to={d.approvals ? reviewsLink(d, { approval: "approved" }) : undefined} />
           </div>
 
@@ -413,7 +415,8 @@ export default function ImpactPage() {
                 <Section title="Findings by category">
                   <Bars rows={d.by_category.map((c) => [c.category || "other", c.count, undefined, c.category && c.category !== "other" ? reviewsLink(d, { category: c.category }) : undefined] as [string, number, string?, string?])} />
                 </Section>
-                <LabelSection d={d} />
+                <LabelSection d={d} title="Merge requests by label" description="The project labels reviews picked (suggested or set), one scope at a time." rows={(d.by_label ?? []).map((r) => ({ label: r.label, n: r.prs }))} kind="mr" />
+                <LabelSection d={d} title="Issues by label" description="The project labels picked for issues (suggested or set), one scope at a time." rows={(d.issues_by_label ?? []).map((r) => ({ label: r.label, n: r.issues }))} kind="labels" />
                 <Section title="Top repositories by reviews">
                   <RepoTable rows={d.top_by_reviews} unit="Review runs" link={(r) => reviewsLink(d, { host: r.host || "", repo: r.repo || "", state: "done" })} />
                 </Section>

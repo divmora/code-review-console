@@ -38,7 +38,8 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
 - **v0.15.0, which the console image bundles,** adds the label settings **Never use** (`labels.deny`) and
   **Labels that go together** (`labels.require`). The admin panel refuses both while the Executor runs an
-  older release, which would reject the keys. It also doesn't approve a merge request that was merged or
+  older release, which would reject the keys. **Also label issues** needs it too: it runs
+  `codereview labels ISSUE_URL`, with no checkout. It also doesn't approve a merge request that was merged or
   closed during its review.
 - **v0.14.0** adds settings that cut model cost (code-review-bot issue #86):
   - Settings → Review engine → **Prompt layout** (`review.prompt_layout`: `auto`, `shared` or
