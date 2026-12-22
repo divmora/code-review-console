@@ -36,7 +36,11 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
-- **v0.14.0, which the console image bundles,** adds settings that cut model cost (code-review-bot issue #86):
+- **v0.15.0, which the console image bundles,** adds the label settings **Never use** (`labels.deny`) and
+  **Labels that go together** (`labels.require`). The admin panel refuses both while the Executor runs an
+  older release, which would reject the keys. It also doesn't approve a merge request that was merged or
+  closed during its review.
+- **v0.14.0** adds settings that cut model cost (code-review-bot issue #86):
   - Settings → Review engine → **Prompt layout** (`review.prompt_layout`: `auto`, `shared` or
     `per_step`). `shared` puts the pull request and its diff first in the review and verification
     prompts, so a model that caches prompts reads them back instead of writing them again; `auto`
@@ -318,7 +322,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.14.0 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.15.0 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }

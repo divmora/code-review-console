@@ -3,7 +3,7 @@
 # The codereview CLI the local executor runs, pinned to a release that is at
 # least config.MinCLIVersion. A plain FROM line (not an ARG) so Dependabot
 # can bump it.
-FROM ghcr.io/divmora/code-review-bot:0.14.0 AS bot
+FROM ghcr.io/divmora/code-review-bot:0.15.0 AS bot
 
 # The admin UI (web/) is built here and embedded by the Go build below.
 # pnpm is the release package.json pins in packageManager (Node 25 and
