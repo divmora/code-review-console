@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.1](https://github.com/divmora/code-review-console/compare/v0.22.0...v0.22.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **docker:** remove unused pebble binary from the runtime image ([#229](https://github.com/divmora/code-review-console/issues/229)) ([fe45a21](https://github.com/divmora/code-review-console/commit/fe45a21fee161009fc0612b81f52bdf5b1889d1c))
+
 ## [0.22.0](https://github.com/divmora/code-review-console/compare/v0.21.0...v0.22.0) (2026-12-22)
 
 
