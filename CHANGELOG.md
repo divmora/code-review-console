@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/divmora/code-review-console/compare/v0.23.0...v0.24.0) (2026-12-22)
+
+
+### Features
+
+* **executor:** bundle code-review-bot 0.16.2 ([#233](https://github.com/divmora/code-review-console/issues/233)) ([a03270d](https://github.com/divmora/code-review-console/commit/a03270db119779541cbeb8430a8cb576f4f84805))
+
 ## [0.23.0](https://github.com/divmora/code-review-console/compare/v0.22.1...v0.23.0) (2026-12-22)
 
 
