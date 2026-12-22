@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.22.0](https://github.com/divmora/code-review-console/compare/v0.21.0...v0.22.0) (2026-12-22)
+
+
+### Features
+
+* **labels:** label issues, and show which repositories have the allowed labels ([#226](https://github.com/divmora/code-review-console/issues/226)) ([74e0880](https://github.com/divmora/code-review-console/commit/74e088061842b912395417f0ad4041763668bbeb))
+* **labels:** try label settings on a merge request, bundle code-review-bot 0.16.0 ([#228](https://github.com/divmora/code-review-console/issues/228)) ([c49a11e](https://github.com/divmora/code-review-console/commit/c49a11e4af37fa9c435522fbff6e1a207228bcd1))
+
 ## [0.21.0](https://github.com/divmora/code-review-console/compare/v0.20.0...v0.21.0) (2026-12-22)
 
 
