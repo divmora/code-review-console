@@ -720,7 +720,7 @@ func (s *Server) enqueueDiagram(tgt target, ref vcs.Ref, ov *config.Overrides, i
 func (s *Server) summaryURL(ctx context.Context, tgt target, pr *vcs.PR) string {
 	st, err := tgt.client.BotState(ctx, pr)
 	if err != nil {
-		s.logger.Debug("could not find the walkthrough comment", "pr", pr.Ref.String(), "error", err)
+		s.logger.Debug("could not find the walkthrough comment", "pr", pr.String(), "error", err)
 		return ""
 	}
 	u := webURL(pr.Ref)
