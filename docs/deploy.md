@@ -36,7 +36,11 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
-- **v0.17.0, which the console image bundles,** reviews deleted files and changes that only remove lines,
+- **v0.18.0, which the console image bundles,** looks for code that still uses functions a major library
+  upgrade removes. It needs the [checkout](#checkout-for-cross-file-context), makes one more model call
+  when a change contains such an upgrade, and is off when `review.cross_file.enabled` is `false`. The
+  walkthrough also says why a review didn't approve.
+- **v0.17.0** reviews deleted files and changes that only remove lines,
   so it can approve or block them. It finds what still uses the removed code in the
   [checkout](#checkout-for-cross-file-context); without one it can miss that a deleted file is still
   in use. A deletion too large to read in full still blocks approval. A finding left open by an earlier
@@ -334,7 +338,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.17.0 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.18.0 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }
