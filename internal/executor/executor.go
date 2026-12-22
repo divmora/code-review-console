@@ -23,7 +23,7 @@ import (
 type Task struct {
 	ID   string // unique, used for container/Job names
 	Kind string // "review", "diagram", "labels", "ask", "learn" or "validate"
-	URL  string // pull/merge request web URL (an issue's for "labels")
+	URL  string // pull/merge request web URL (an issue's for "labels" with Post)
 
 	Full     bool // review every file, ignore previous reviews
 	Auto     bool // apply auto_review rules (push-triggered)
@@ -211,7 +211,8 @@ func Args(t Task) ([]string, error) {
 		}
 		return args, nil
 	case "labels":
-		// Picks labels for an issue (CLI 0.15.0+).
+		// Picks labels for an issue (CLI 0.15.0+), or without Post for a
+		// pull request (0.16.0+).
 		args := []string{"labels", t.URL, "--format", "json"}
 		if t.Post {
 			args = append(args, "--post")

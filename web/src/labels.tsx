@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Tags, X } from "lucide-react";
-import { get, post } from "./api";
+import { get, getBackground, post, qs } from "./api";
+import { LabelReasons, LabelsLeftOut } from "./reviewinfo";
 import type { Labels, Repo } from "./types";
 import { errMsg, Field, FormGrid, NativeSelect, Sub, Tri } from "./ui";
 import { Badge } from "@/components/ui/badge";
@@ -169,6 +170,7 @@ export function LabelFields({ value, onChange, issues, onIssues, repo }: LabelFi
         <Textarea rows={2} maxLength={4000} placeholder="For example: type::maintenance is for refactors and dependency bumps" value={value.instructions} onChange={(e) => set("instructions")(e.target.value)} />
       </Field>
       <LabelPicker repo={repo} allow={allow} suggestOnly={so} deny={deny} onAdd={addTo} />
+      <LabelTest scope={repo} labels={labelsOf(value)} />
       {!repo?.path && repo?.platform !== "bitbucket" && <LabelCoverage scope={repo} allow={allow} suggestOnly={so} deny={deny} />}
     </div>
   );
@@ -177,6 +179,92 @@ export function LabelFields({ value, onChange, issues, onIssues, repo }: LabelFi
 // RepoRef is what the settings are for: a repository (path) or a rule
 // (pattern, "" for the whole host).
 export type RepoRef = { platform: string; host: string; path?: string; pattern?: string };
+
+type Tried = { state: string; error?: string; note?: string; tokens_in?: number; tokens_out?: number; explanation?: { title?: string }; result?: any };
+
+// LabelTest shows which labels the settings as they are in the form would
+// pick for a merge request. Nothing is saved, set or posted.
+function LabelTest({ scope, labels }: { scope?: RepoRef; labels?: Labels }) {
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [res, setRes] = useState<{ job: Tried; settings: string } | null>(null);
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
+  const settings = JSON.stringify(labels ?? {});
+  const run = async () => {
+    const target = url.trim();
+    setBusy(true);
+    setErr("");
+    setRes(null);
+    try {
+      const { since } = await post<{ since: string }>("/admin/api/label-test", { url: target, platform: scope?.platform, host: scope?.host, path: scope?.path, pattern: scope?.pattern, labels });
+      for (const end = Date.now() + 10 * 60_000; !gone.current; ) {
+        await new Promise((r) => setTimeout(r, 2000));
+        if (gone.current) return;
+        const job = await getBackground<Tried>("/admin/api/label-test" + qs({ url: target, since }));
+        if (job.state !== "waiting") {
+          setRes({ job, settings });
+          return;
+        }
+        if (Date.now() > end) throw new Error("No answer after 10 minutes. It will show on Reviews (kind: label test) when it finishes.");
+      }
+    } catch (e) {
+      setErr(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const job = res?.job;
+  const r = job?.result;
+  return (
+    <Field
+      label="Try on a merge request"
+      hint={<Sub>Shows what these settings would pick, saved or not, for a merge request the bot has reviewed. Nothing is posted or set. It uses tokens for one model call. Needs code-review-bot 0.16.0 or later.</Sub>}
+    >
+      <div className="flex flex-wrap gap-2">
+        <Input
+          className="min-w-0 flex-1"
+          aria-label="Merge request URL"
+          placeholder="https://gitlab.com/group/project/-/merge_requests/12"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            if (url.trim() && !busy) run();
+          }}
+        />
+        <Button type="button" variant="outline" onClick={run} disabled={busy || !url.trim()}>
+          {busy ? "Picking labels…" : "Try"}
+        </Button>
+      </div>
+      {err && <p className="text-xs text-destructive">{err}</p>}
+      {job && (
+        <div className="grid gap-2 rounded-md border p-3 text-xs" role="status">
+          {job.state === "failed" ? (
+            <p className="text-destructive">{job.error || "The label test failed."}</p>
+          ) : r?.labels ? (
+            <>
+              {r.labels.suggested?.length ? <LabelReasons r={r} /> : <p>No label would be picked.</p>}
+              <LabelsLeftOut r={r} />
+              {(r.labels.skipped ?? []).filter((s: any) => !s.label).map((s: any, i: number) => <p key={i} className="text-muted-foreground">{s.reason}</p>)}
+            </>
+          ) : (
+            <p>{job.note || "No label would be picked."}</p>
+          )}
+          {job.state !== "failed" && r?.labels && job.note && <p className="text-destructive">{job.note}</p>}
+          {res.settings !== settings && <p className="text-muted-foreground">The settings changed since: try again to see their effect.</p>}
+        </div>
+      )}
+    </Field>
+  );
+}
 
 type Coverage = { repos: string[]; labels: { name: string; repos: number[] }[]; failed: { repo: string; error: string }[]; total: number };
 

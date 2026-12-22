@@ -29,6 +29,11 @@ var Severities = []string{"critical", "major", "minor", "nitpick"}
 // Number is an issue's, which GitLab numbers apart from merge requests.
 const KindLabels = "labels"
 
+// KindLabelTest is the job that shows which labels unsaved settings would
+// pick for a merge request. It posts nothing and Impact doesn't count it.
+// (Not "label preview": code looks for "review" in kinds.)
+const KindLabelTest = "label test"
+
 // KindMR as JobFilter.Kind selects every job about a merge request: all
 // but KindLabels.
 const KindMR = "mr"

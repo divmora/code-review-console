@@ -86,6 +86,9 @@ type Admin struct {
 		ReviewNow(ctx context.Context, ref vcs.Ref, full bool, by string) error
 		// LabelIssueNow picks an issue's labels again.
 		LabelIssueNow(ctx context.Context, ref vcs.Ref, by string) error
+		// TestLabels picks a merge request's labels with settings ov and
+		// posts nothing.
+		TestLabels(ctx context.Context, ref vcs.Ref, ov *config.Overrides, by string) error
 	}
 	// Renewer renews GitLab tokens now (the server); nil hides "Renew now".
 	Renewer Renewer

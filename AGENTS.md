@@ -56,6 +56,8 @@ Changing this contract means changing the bot's CLI too; keep them in step.
   GitLab numbers the two separately. Give such jobs their own queue key and URL (`issueLabelsKey`,
   `issueURL`), comment with `postIssueComment` (never `Client.PostComment`), and keep them out of
   merge request counts. `Overrides.LabelIssues` is the console's own: `ForCLI` drops it from jobs.
+- **A label test posts nothing** (`store.KindLabelTest`, "Try on a merge request"): its task has no `Post`, and
+  its picks stay in the job's result, not in `Report.Labels`, so filters and Impact don't count them.
 - **One review per PR at a time**; pending jobs for a PR merge (full review wins). A running review
   is stopped only when a push names a newer head than the automatic review it runs for (issue #188:
   `Job.Supersedes`, recorded as skipped); reviews asked for by command or from the admin panel, and

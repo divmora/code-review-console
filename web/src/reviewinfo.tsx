@@ -76,6 +76,23 @@ export function LabelsLeftOut({ r }: { r: any }) {
   );
 }
 
+// LabelReasons lists the labels picked and why.
+export function LabelReasons({ r }: { r: any }) {
+  const picks: { name: string; reason?: string; suggest_only?: boolean }[] = r?.labels?.suggested ?? [];
+  if (!picks.length) return null;
+  return (
+    <ul className="grid gap-1 text-xs text-muted-foreground">
+      {picks.map((p) => (
+        <li key={p.name}>
+          <span className="text-foreground">{p.name}</span>
+          {p.reason && ": " + p.reason}
+          {p.suggest_only && " (suggested only)"}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function RunInfo({ r }: { r: any }) {
   const truncated: string[] = r?.truncated ?? [];
   const calls: LLMCall[] = r?.llm_calls ?? [];

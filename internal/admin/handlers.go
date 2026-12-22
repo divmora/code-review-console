@@ -144,6 +144,8 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /admin/api/repos/{id}", a.requireAPI(a.apiDeleteRepo))
 	mux.HandleFunc("POST /admin/api/repo-labels", a.requireAPI(a.apiRepoLabels))
 	mux.HandleFunc("POST /admin/api/label-coverage", a.requireAPI(a.apiLabelCoverage))
+	mux.HandleFunc("POST /admin/api/label-test", a.requireAPI(a.apiLabelTest))
+	mux.HandleFunc("GET /admin/api/label-test", a.requireAPI(a.apiLabelTestResult))
 	mux.HandleFunc("GET /admin/api/rules", a.requireAPI(a.apiListRules))
 	mux.HandleFunc("POST /admin/api/rules", a.requireAPI(a.apiCreateRule))
 	mux.HandleFunc("PUT /admin/api/rules/{id}", a.requireAPI(a.apiUpdateRule))
@@ -1570,6 +1572,10 @@ func (a *Admin) apiRerun(w http.ResponseWriter, r *http.Request, s *store.Sessio
 		return
 	}
 	ref := vcs.Ref{Platform: j.Platform, Host: j.Host, Repo: j.Repo, Number: j.Number}
+	if j.Kind == store.KindLabelTest { // its settings weren't saved
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "try the labels again from the label settings"})
+		return
+	}
 	if j.Kind == store.KindLabels { // about an issue, not a merge request
 		a.queueIssueLabels(w, r, s, ref)
 		return

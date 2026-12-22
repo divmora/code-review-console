@@ -20,6 +20,7 @@ import (
 	"github.com/divmora/code-review-console/internal/executor"
 	"github.com/divmora/code-review-console/internal/hosts"
 	"github.com/divmora/code-review-console/internal/models"
+	"github.com/divmora/code-review-console/internal/store"
 	"github.com/divmora/code-review-console/internal/store/storetest"
 )
 
@@ -101,7 +102,11 @@ func runE2E(t *testing.T, exec executor.Executor) {
 			_, _ = fmt.Fprintf(w, `[{"filename":"app.go","status":"modified","patch":%s,"changes":3}]`, b)
 		case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/repos/o/r/contents/"):
 			w.WriteHeader(404)
-		case r.Method == "GET" && (r.URL.Path == "/repos/o/r/issues/7/comments" || r.URL.Path == "/repos/o/r/pulls/7/comments"):
+		case r.Method == "GET" && r.URL.Path == "/user":
+			_, _ = io.WriteString(w, `{"login":"bot"}`)
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/7/comments" && len(notes) > 0:
+			_, _ = fmt.Fprintf(w, `[{"id":1,"user":{"login":"bot"},%s]`, strings.TrimPrefix(notes[0], "{"))
+		case r.Method == "GET" && (r.URL.Path == "/repos/o/r/issues/7/comments" || r.URL.Path == "/repos/o/r/pulls/7/comments" || r.URL.Path == "/repos/o/r/issues/7/labels"):
 			_, _ = io.WriteString(w, `[]`)
 		case r.Method == "POST" && r.URL.Path == "/repos/o/r/pulls/7/reviews":
 			reviews = append(reviews, string(body))
@@ -138,6 +143,9 @@ func runE2E(t *testing.T, exec executor.Executor) {
 		}
 		if strings.Contains(req.Messages[0].Content, "You pick labels for an issue") {
 			content = `{"labels":[{"name":"type::bug","reason":"crash on save"}]}`
+		}
+		if strings.Contains(req.Messages[0].Content, "You pick labels for a pull request") {
+			content = `{"labels":[{"name":"type::feature","reason":"adds A"}]}`
 		}
 		b, _ := json.Marshal(content)
 		_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"content":%s}}],"usage":{"prompt_tokens":42,"completion_tokens":7}}`, b)
@@ -229,5 +237,24 @@ func runE2E(t *testing.T, exec executor.Executor) {
 	}
 	if len(issueLabels) != 1 || !strings.Contains(issueLabels[0], "type::bug") || len(issueNotes) != 1 || !strings.Contains(issueNotes[0], "crash on save") {
 		t.Errorf("issue: labels %v, comments %v", issueLabels, issueNotes)
+	}
+
+	// Label settings tried on the reviewed pull request: nothing is posted.
+	posted := len(notes) + len(reviews) + len(issueLabels)
+	mu.Unlock()
+	ref.Number = 7
+	if err := s.enqueueLabelTest(tgt, ref, &config.Overrides{Labels: &config.Labels{Mode: config.LabelsSuggest, Allow: []string{"type::*"}}}, "a@x", ""); err != nil {
+		t.Fatal(err)
+	}
+	for deadline = time.Now().Add(60 * time.Second); len(s.queue.Snapshot().Recent) < 3 && time.Now().Before(deadline); {
+		time.Sleep(200 * time.Millisecond)
+	}
+	mu.Lock()
+	rec = s.queue.Snapshot().Recent[0]
+	if rec.Kind != store.KindLabelTest || rec.State != Done || !strings.Contains(string(rec.Result), "adds A") || rec.TokensIn != 42 {
+		t.Errorf("label test: %+v %s", rec, rec.Result)
+	}
+	if n := len(notes) + len(reviews) + len(issueLabels); n != posted {
+		t.Errorf("the label test posted something: %v %v %v", notes, reviews, issueLabels)
 	}
 }

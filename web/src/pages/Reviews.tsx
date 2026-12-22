@@ -7,7 +7,7 @@ import { useQueryState } from "../urlstate";
 import { ExplainedError, type Explanation } from "../hosterr";
 import { ago, fmtDur, fmtNum, fmtDateTime, utcTitle } from "../format";
 import { Empty, errMsg, Locked, NativeSelect, Note, Panel, SidePanel, StateBadge, Sub, Toolbar, useFeature, useMe, useToast } from "../ui";
-import { LabelsLeftOut, RunInfo, ScoreBases } from "../reviewinfo";
+import { LabelReasons, LabelsLeftOut, RunInfo, ScoreBases } from "../reviewinfo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -204,6 +204,8 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
   const v = r?.verification;
   const ex = d.explanation;
   const issue = d.kind === "labels"; // a job about an issue: no findings or files
+  const labelTest = d.kind === "label test"; // settings tried out: nothing was posted
+  const labelsOnly = issue || labelTest;
   const thing = issue ? "issue" : "merge request";
   return (
     <div className="grid gap-5 text-sm">
@@ -214,7 +216,8 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
           <pre className="font-mono text-xs whitespace-pre-wrap text-destructive">{d.error}</pre>
         </div>
       )}
-      {issue ? (
+      {labelTest && <p className="text-muted-foreground">Label settings tried out from the admin panel. Nothing was posted or set.</p>}
+      {labelsOnly ? (
         d.note && !ex && <p className="text-muted-foreground">{d.note}</p>
       ) : r ? (
         <>
@@ -287,7 +290,7 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
       <Separator />
       <p className="text-xs text-muted-foreground">
         Model {d.model || "—"}
-        {!issue && <> · {d.comments} comments · {d.files} files</>}
+        {!labelsOnly && <> · {d.comments} comments · {d.files} files</>}
         {d.diagram && <> · flow diagram{d.diagram_tokens ? " (" + fmtNum(d.diagram_tokens) + " tokens)" : " (kept from the last review)"}</>}
         {d.labels && <> · labels{d.labels_tokens ? " (" + fmtNum(d.labels_tokens) + " tokens)" : d.labels.length ? (issue ? " (kept from last time)" : " (kept from the last review)") : ""}</>}
       </p>
@@ -297,15 +300,7 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
         </div>
       )}
       <LabelsLeftOut r={r} />
-      {issue && !!r?.labels?.suggested?.some((p: any) => p.reason) && (
-        <ul className="grid gap-1 text-xs text-muted-foreground">
-          {r.labels.suggested.map((p: any) => (
-            <li key={p.name}>
-              <span className="text-foreground">{p.name}</span>: {p.reason}
-            </li>
-          ))}
-        </ul>
-      )}
+      {labelsOnly && <LabelReasons r={r} />}
       {issue && (
         <div>
           <Button variant="outline" onClick={() => onRerun(false)}>
@@ -524,6 +519,7 @@ export default function Reviews() {
           <option value="review">Review</option>
           <option value="full review">Full review</option>
           <option value="labels">Issue labels</option>
+          <option value="label test">Label test</option>
           <option value="mr">All but issue labels</option>
           <option value="answer">Answer</option>
           <option value="help">Help</option>
