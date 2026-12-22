@@ -55,7 +55,7 @@ settings, the Executor page and the license key are managed there, not in values
 | `secret.extra` | `{}` | model API keys and other variables for review jobs, e.g. `ANTHROPIC_API_KEY` |
 | `config`, `existingConfigSecret` | | optional `console.yaml` for keys with no variable |
 | `serviceAccount.*`, `rbac.create`, `rbac.events` | `true` | the console's account and its Role in the jobs' namespace |
-| `reviewJobs.image` | `ghcr.io/divmora/code-review-bot:0.17.0` | review image; the tag applies until a version is saved on the Executor page |
+| `reviewJobs.image` | `ghcr.io/divmora/code-review-bot:0.18.0` | review image; the tag applies until a version is saved on the Executor page |
 | `reviewJobs.namespace` | release namespace | where Jobs run; must exist |
 | `reviewJobs.serviceAccount.*` | off | account for review pods, only for a cloud identity (IRSA, Workload Identity) |
 | `reviewJobs.automountServiceAccountToken` | `false` | |
