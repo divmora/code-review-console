@@ -35,6 +35,9 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
 # Ubuntu, like code-review-bot's image: it ships security fixes for git that
 # Debian stable lacks (e.g. CVE-2026-105437). `apt-get upgrade` pulls in fixes
 # published after the base image was built.
+# The base image also ships Canonical's pebble service manager outside any
+# package, so apt can't patch it: unused here, it is removed because scanners
+# flag the Go release it is built with (CVE-2026-97048, CVE-2026-97050).
 FROM ubuntu:26.04
 ARG VERSION=0.0.0-dev
 LABEL org.opencontainers.image.title="code-review-console" \
@@ -45,7 +48,7 @@ LABEL org.opencontainers.image.title="code-review-console" \
       org.opencontainers.image.vendor="DIVMORA Technologies"
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ca-certificates git \
-    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /var/lib/apt/lists/* /usr/bin/pebble /var/lib/pebble \
     && useradd --system --uid 10001 --home /home/app --create-home app
 COPY --from=builder /out/code-review-console /usr/local/bin/code-review-console
 # The local executor runs this CLI for each review.
