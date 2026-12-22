@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/divmora/code-review-console/compare/v0.22.1...v0.23.0) (2026-12-22)
+
+
+### Features
+
+* **commands:** reply with a link when a flow diagram is ready ([#231](https://github.com/divmora/code-review-console/issues/231)) ([db6162e](https://github.com/divmora/code-review-console/commit/db6162e2a1381c554918097c900558b4f375423f))
+
 ## [0.22.1](https://github.com/divmora/code-review-console/compare/v0.22.0...v0.22.1) (2026-12-22)
 
 
