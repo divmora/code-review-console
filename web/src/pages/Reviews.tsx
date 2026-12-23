@@ -97,11 +97,11 @@ const severityKind: Record<string, "off" | "warn" | "idle"> = { critical: "off",
 
 // Finding is one inline finding from the CLI's result. verdict,
 // verdict_reason and url come from code-review-bot 0.11+; older results
-// lack them.
+// lack them. preexisting comes from 0.20+.
 type Finding = {
   path: string; start_line: number; end_line: number; severity: string; category: string; title: string;
   body?: string; suggestion?: string; confidence?: number; source?: string; kind?: string;
-  verdict?: string; verdict_reason?: string; url?: string;
+  verdict?: string; verdict_reason?: string; url?: string; preexisting?: boolean;
 };
 
 const verdicts: Record<string, { label: string; kind: "on" | "warn" | "idle"; title: string }> = {
@@ -136,6 +136,11 @@ function FindingItem({ f, verified, prURL }: { f: Finding; verified: boolean; pr
                 {vd.label}
               </StateBadge>
             )}
+            {f.preexisting && (
+              <StateBadge kind="idle" title="This was there before the change, so it doesn't lower the scores">
+                old problem
+              </StateBadge>
+            )}
             <span className="font-mono">
               {f.path}:{f.end_line}
             </span>
@@ -167,7 +172,7 @@ function FindingItem({ f, verified, prURL }: { f: Finding; verified: boolean; pr
               {f.verdict_reason ? " — " + f.verdict_reason : ""}
             </p>
           ) : verified ? (
-            <p className="text-xs text-muted-foreground">No verdict recorded for this finding (reviews by code-review-bot before 0.11 don't keep one).</p>
+            <p className="text-xs text-muted-foreground">No verdict recorded for this finding: the verifier gave no answer, or the review is by code-review-bot before 0.11.</p>
           ) : null}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {f.url ? (
@@ -270,6 +275,7 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
           {v?.ran && (
             <p className="text-muted-foreground">
               Verification ({v.model}): {v.confirmed || 0} confirmed · {v.false_positives || 0} removed · {v.questions || 0} questions
+              {v.unanswered ? ` · ${v.unanswered} not checked (no answer)` : ""}
             </p>
           )}
           {(v?.removed || []).length > 0 && (
