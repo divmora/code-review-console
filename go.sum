@@ -4,8 +4,8 @@ github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSs
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1VwoXQT9A3Wy9MM3WgvqSxFWenqJduM=
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-github.com/divmora/code-review-bot v0.24.0 h1:Cmvux2Icl/F0HNgmgcKL4CrN1NW/X/U8iLmPBJ45mZA=
-github.com/divmora/code-review-bot v0.24.0/go.mod h1:hdvVquvIVJ59TrHeasTwS0kA6lMCJ7g1IAvePvGIoZc=
+github.com/divmora/code-review-bot v0.25.0 h1:PfHrV5ZMtl0O+nKRRvCOqxbGIqUcVEYzKRob+4ICwx0=
+github.com/divmora/code-review-bot v0.25.0/go.mod h1:hdvVquvIVJ59TrHeasTwS0kA6lMCJ7g1IAvePvGIoZc=
 github.com/divmora/license-go v1.4.3 h1:6hMFLOQFcsiYwq2g8OnkjYrGBW1aqUxmE3eBFrkJsKc=
 github.com/divmora/license-go v1.4.3/go.mod h1:wHISCzQ18JTl6eMy77sIVM7+0UZJ/gSrXov0+SqIOio=
 github.com/emicklei/go-restful/v3 v3.14.0 h1:6V6Ba8/5W1Z7amPinklZeCMlHBMwj53thpfxazCLMX4=

@@ -154,6 +154,7 @@ func TestValidate(t *testing.T) {
 		"prompt cache":     {"x", config.ModelProfile{"provider": "bedrock", "model": "m", "prompt_cache": "always"}, "prompt_cache"},
 		"effort":           {"x", config.ModelProfile{"provider": "bedrock", "model": "m", "reasoning_effort": "minimal"}, "reasoning_effort"},
 		"effort number":    {"x", config.ModelProfile{"provider": "bedrock", "model": "m", "reasoning_effort": 1.0}, "reasoning_effort"},
+		"tier":             {"x", config.ModelProfile{"provider": "bedrock", "model": "m", "service_tier": "cheap"}, "service_tier"},
 		"fields not map":   {"x", config.ModelProfile{"provider": "bedrock", "model": "m", "request_fields": "top_k=40"}, "request_fields"},
 		"fields no name":   {"x", config.ModelProfile{"provider": "bedrock", "model": "m", "request_fields": map[string]any{" ": 1.0}}, "no name"},
 		"fields too large": {"x", config.ModelProfile{"provider": "bedrock", "model": "m", "request_fields": map[string]any{"x": strings.Repeat("a", 5000)}}, "bytes"},
@@ -167,7 +168,7 @@ func TestValidate(t *testing.T) {
 	for _, m := range []config.ModelProfile{
 		{"provider": "openai", "model": "m", "max_tokens": 8192.0, "max_tokens_cap": 16384.0},
 		{"provider": "openai", "model": "m", "max_tokens": 8192, "max_tokens_cap": 8192},
-		{"provider": "bedrock", "model": "m", "prompt_cache": "off", "reasoning_effort": "low", "request_fields": map[string]any{"top_k": 40.0, "thinking": map[string]any{"type": "enabled"}}},
+		{"provider": "bedrock", "model": "m", "prompt_cache": "off", "reasoning_effort": "low", "service_tier": "flex", "request_fields": map[string]any{"top_k": 40.0, "thinking": map[string]any{"type": "enabled"}}},
 	} {
 		if err := Validate("ok", m); err != nil {
 			t.Errorf("%v: %v", m, err)

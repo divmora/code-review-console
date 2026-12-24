@@ -405,12 +405,17 @@ func Validate(name string, m config.ModelProfile) error {
 // checks them, and so does the console before saving.
 var ReasoningEfforts = []string{"none", "low", "medium", "high", "xhigh", "max"}
 
+// ServiceTiers are the values code-review-bot takes for a Bedrock profile's
+// service_tier (0.25.0).
+var ServiceTiers = []string{"default", "priority", "flex", "reserved"}
+
 // maxRequestFields bounds request_fields: a handful of provider options,
 // not a request body.
 const maxRequestFields = 4096
 
 // checkCostKeys checks the keys of code-review-bot issue #86 (0.14.0):
-// prompt_cache, reasoning_effort and request_fields.
+// prompt_cache, reasoning_effort and request_fields, and service_tier
+// (0.25.0).
 func checkCostKeys(m config.ModelProfile) error {
 	if v, ok := m["prompt_cache"]; ok {
 		switch v {
@@ -423,6 +428,12 @@ func checkCostKeys(m config.ModelProfile) error {
 		s, _ := v.(string)
 		if !slices.Contains(ReasoningEfforts, s) {
 			return fmt.Errorf("reasoning_effort %v: want one of %s", v, strings.Join(ReasoningEfforts, ", "))
+		}
+	}
+	if v, ok := m["service_tier"]; ok {
+		s, _ := v.(string)
+		if !slices.Contains(ServiceTiers, s) {
+			return fmt.Errorf("service_tier %v: want one of %s", v, strings.Join(ServiceTiers, ", "))
 		}
 	}
 	if v, ok := m["request_fields"]; ok {

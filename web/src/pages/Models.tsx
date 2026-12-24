@@ -31,8 +31,8 @@ const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String
 const formKeys = ["provider", "model", "api_key_env", "base_url", "region", "timeout"] as const;
 // Whole-number fields; empty removes the key (the CLI's default).
 const numKeys = ["max_tokens", "max_tokens_cap"] as const;
-// Choice fields; empty removes the key (the CLI's default). code-review-bot 0.14.0.
-const choiceKeys = ["prompt_cache", "reasoning_effort"] as const;
+// Choice fields; empty removes the key (the CLI's default). code-review-bot 0.14.0; service_tier 0.25.0.
+const choiceKeys = ["prompt_cache", "reasoning_effort", "service_tier"] as const;
 type Form = Record<(typeof formKeys)[number] | (typeof numKeys)[number] | (typeof choiceKeys)[number], string> & { name: string; request_fields: string };
 const efforts = ["none", "low", "medium", "high", "xhigh", "max"];
 // Providers that send reasoning_effort and request_fields: Bedrock and the
@@ -45,7 +45,7 @@ function ProfileForm({ profile, providers, onSaved, onCancel }: { profile: Profi
   const init = (): Form => {
     const c = profile?.config ?? {};
     return { name: profile?.name ?? "", provider: str(c.provider) || "anthropic", model: str(c.model), api_key_env: str(c.api_key_env), base_url: str(c.base_url), region: str(c.region), timeout: str(c.timeout),
-      max_tokens: str(c.max_tokens), max_tokens_cap: str(c.max_tokens_cap), prompt_cache: str(c.prompt_cache), reasoning_effort: str(c.reasoning_effort),
+      max_tokens: str(c.max_tokens), max_tokens_cap: str(c.max_tokens_cap), prompt_cache: str(c.prompt_cache), reasoning_effort: str(c.reasoning_effort), service_tier: str(c.service_tier),
       request_fields: fieldsText(c.request_fields) };
   };
   const [f, setF] = useState<Form>(init);
@@ -63,6 +63,7 @@ function ProfileForm({ profile, providers, onSaved, onCancel }: { profile: Profi
       if (f[k] === "") delete cfg[k];
       else cfg[k] = f[k];
     }
+    if (f.provider !== "bedrock") delete cfg.service_tier; // the form only shows it for Bedrock
     const rf = f.request_fields.trim();
     if (rf === "") delete cfg.request_fields;
     else {
@@ -141,6 +142,17 @@ function ProfileForm({ profile, providers, onSaved, onCancel }: { profile: Profi
               <option value="auto">Auto: Nova and Claude only</option>
               <option value="system">After the system prompt, for any model</option>
               <option value="off">Off</option>
+            </NativeSelect>
+          </Field>
+        )}
+        {f.provider === "bedrock" && (
+          <Field label="Service tier (optional)" hint={<Sub>service_tier: Bedrock's price and speed for this model's calls. Flex costs less but answers slower, so raise the timeout with it. AWS's model cards list the tiers of each model; one without the chosen tier (Claude Sonnet 5.6 and Haiku 5.5 have no Flex) runs on the default tier at its normal price. Needs code-review-bot 0.25.0 or later.</Sub>}>
+            <NativeSelect value={f.service_tier} onChange={set("service_tier")}>
+              <option value="">Bedrock default</option>
+              <option value="default">Default</option>
+              <option value="flex">Flex: cheaper, slower</option>
+              <option value="priority">Priority: faster, costs more</option>
+              <option value="reserved">Reserved capacity</option>
             </NativeSelect>
           </Field>
         )}
@@ -301,6 +313,7 @@ export default function Models() {
                     {!!p.config.base_url && <Sub>{str(p.config.base_url)}</Sub>}
                     {!!p.config.region && <Sub>{str(p.config.region)}</Sub>}
                     {!!p.config.reasoning_effort && <Sub>reasoning effort {str(p.config.reasoning_effort)}</Sub>}
+                    {!!p.config.service_tier && <Sub>service tier {str(p.config.service_tier)}</Sub>}
                   </TableCell>
                   <TableCell className="align-top"><KeyState p={p} /></TableCell>
                   <TableCell className="pr-4 text-right align-top">
