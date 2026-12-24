@@ -36,7 +36,10 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
-- **v0.21.0, which the console image bundles,** checks replies to its earlier comments against the code: on the next
+- **v0.22.0, which the console image bundles,** drops a finding about a problem in a file that nothing in the
+  repository uses, such as an old bundle. This needs the [checkout](#checkout-for-cross-file-context). No new
+  settings.
+- **v0.21.0** checks replies to its earlier comments against the code: on the next
   review, a finding that a reply shows to be wrong is dropped, except a major or critical security one. A reply
   alone starts no review. It also counts a finding as fixed when the duplicate code it was on is deleted. No new
   settings.
@@ -349,7 +352,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.21.0 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.22.0 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }
