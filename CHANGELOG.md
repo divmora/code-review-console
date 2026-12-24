@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.29.0](https://github.com/divmora/code-review-console/compare/v0.28.0...v0.29.0) (2026-12-24)
+
+
+### Features
+
+* **executor:** bundle code-review-bot 0.21.0 ([#244](https://github.com/divmora/code-review-console/issues/244)) ([065f931](https://github.com/divmora/code-review-console/commit/065f9313b48efad4985ca300640b3324955b3a59))
+* **executor:** bundle code-review-bot 0.22.0 ([#246](https://github.com/divmora/code-review-console/issues/246)) ([e1f18ae](https://github.com/divmora/code-review-console/commit/e1f18ae88676cd36728e2965743f7b2d4b664a28))
+* **executor:** bundle code-review-bot 0.23.0 ([#247](https://github.com/divmora/code-review-console/issues/247)) ([080c60b](https://github.com/divmora/code-review-console/commit/080c60baa93a900a8ba675ec6f6d3492f0bed9d6))
+* **executor:** bundle code-review-bot 0.24.0 ([#248](https://github.com/divmora/code-review-console/issues/248)) ([8cbb058](https://github.com/divmora/code-review-console/commit/8cbb058f04233834f96f97bd55c673498689df6a))
+* **executor:** bundle code-review-bot 0.25.0 ([#249](https://github.com/divmora/code-review-console/issues/249)) ([9a06812](https://github.com/divmora/code-review-console/commit/9a0681207b797d3bd46788fd0f978b36837858c2))
+
 ## [0.28.0](https://github.com/divmora/code-review-console/compare/v0.27.0...v0.28.0) (2026-12-23)
 
 
