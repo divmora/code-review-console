@@ -128,7 +128,7 @@ rbac:
 reviewJobs:
   # Repository and tag of the code-review-bot image. The tag is used until a
   # version is saved on the admin panel's Executor page.
-  image: ghcr.io/divmora/code-review-bot:0.23.0
+  image: ghcr.io/divmora/code-review-bot:0.24.0
   # Namespace the Jobs run in. Empty: the release namespace. Another namespace
   # must exist already; the chart puts the Role and optional policies there.
   namespace: ""
