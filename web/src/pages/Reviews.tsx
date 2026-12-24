@@ -104,6 +104,22 @@ type Finding = {
   verdict?: string; verdict_reason?: string; url?: string; preexisting?: boolean;
 };
 
+// ReplyCheck is what checking people's replies to an earlier finding gave
+// (code-review-bot 0.21+).
+type ReplyCheck = { title: string; accepted: boolean; verdict?: string; reason?: string };
+
+// replyOutcome says it in the words of the bot's own summary comment.
+function replyOutcome(c: ReplyCheck): string {
+  if (c.accepted) return "dropped, the reply is right";
+  switch (c.verdict) {
+    case "right": return "kept, though the reply may be right: a person has to decide";
+    case "wrong": return "kept, the code doesn't bear the reply out";
+    case "no_reason": return "kept, the reply gives no reason to check";
+    case "unclear": return "kept, the reply couldn't be confirmed";
+  }
+  return "kept, the reply wasn't checked";
+}
+
 const verdicts: Record<string, { label: string; kind: "on" | "warn" | "idle"; title: string }> = {
   confirmed: { label: "confirmed", kind: "on", title: "The verifier agreed with this finding" },
   question: { label: "asked as a question", kind: "idle", title: "The verifier said it depends on something the code doesn't show" },
@@ -283,6 +299,16 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
               {(v.removed as any[]).map((x: any, i: number) => (
                 <p key={"r" + i} className="text-xs text-muted-foreground">
                   Removed: <span className="text-foreground">{x.title}</span> — {x.reason}
+                </p>
+              ))}
+            </div>
+          )}
+          {(r.reply_checks || []).length > 0 && (
+            <div className="grid gap-1.5">
+              {(r.reply_checks as ReplyCheck[]).map((x, i) => (
+                <p key={"a" + i} className="text-xs text-muted-foreground">
+                  Reply to <span className="text-foreground">{x.title}</span>: {replyOutcome(x)}
+                  {x.reason ? " — " + x.reason : ""}
                 </p>
               ))}
             </div>
