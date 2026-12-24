@@ -36,7 +36,14 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
-- **v0.24.0, which the console image bundles,** looks up the constants a finding depends on, and the code that reads a
+- **v0.25.0, which the console image bundles,** works better with Claude models on Bedrock: it sends the reasoning
+  effort in Claude's own format, asks for the answer as a JSON schema, and passes a refused request to the next
+  fallback model. An answer it can't read is asked for once more, with any model. It adds a setting:
+  Models → **Service tier** (`service_tier`: `default`, `priority`, `flex` or `reserved`, Bedrock). `flex` costs
+  less and answers slower. A model without the tier runs on the default one, at its normal price; Claude
+  Sonnet 5.6 and Haiku 5.5 have no Flex tier. The admin panel refuses the setting while the Executor runs an older
+  release.
+- **v0.24.0** looks up the constants a finding depends on, and the code that reads a
   saved status when a finding says that something goes wrong later. A finding that the code contradicts is dropped, and one
   that can't be settled becomes a question. This needs the [checkout](#checkout-for-cross-file-context). No new settings.
 - **v0.23.0** checks what still uses the functions a change removes: it names a
@@ -359,7 +366,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.24.0 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.25.0 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }

@@ -26,7 +26,8 @@ func (a *Admin) checkEngineCLI(ctx context.Context, e tuning.Engine) error {
 
 // checkModelCLI refuses model profile keys while the Executor runs a
 // release older than the one that takes them: max_tokens_cap (0.10.0),
-// prompt_cache, reasoning_effort and request_fields (0.14.0).
+// prompt_cache, reasoning_effort and request_fields (0.14.0), service_tier
+// (0.25.0).
 func (a *Admin) checkModelCLI(ctx context.Context, m config.ModelProfile) error {
 	var need []cliNeed
 	if _, ok := m["max_tokens_cap"]; ok {
@@ -36,6 +37,9 @@ func (a *Admin) checkModelCLI(ctx context.Context, m config.ModelProfile) error 
 		if _, ok := m[k]; ok {
 			need = append(need, cliNeed{k, config.PromptCachingCLIVersion})
 		}
+	}
+	if _, ok := m["service_tier"]; ok {
+		need = append(need, cliNeed{"service_tier", config.ServiceTierCLIVersion})
 	}
 	return a.requireCLI(ctx, need...)
 }
