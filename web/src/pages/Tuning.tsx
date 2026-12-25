@@ -156,7 +156,7 @@ export default function Tuning() {
         <FormGrid className="lg:grid-cols-3">
           <NumField label="Model calls at once, per review" placeholder="4" min={0} max={32} value={v.engine.concurrency} onChange={eng("concurrency")} />
           <NumField label="Tokens per model call" placeholder="40000" min={0} value={v.engine.batch_tokens} onChange={eng("batch_tokens")} />
-          <NumField label="Skip reviews with more files than" placeholder="150" min={0} value={v.engine.max_files} onChange={eng("max_files")} />
+          <NumField label="Files per review, at most" placeholder="150" min={0} value={v.engine.max_files} onChange={eng("max_files")} hint={<Sub>In a larger merge request the riskiest files go first and the next review continues with the rest; it isn't approved until all are reviewed. Before code-review-bot 0.26.0, a larger one isn't reviewed at all.</Sub>} />
           <NumField label="Send whole files up to (lines)" placeholder="800" min={0} value={v.engine.full_file_max_lines} onChange={eng("full_file_max_lines")} />
           <NumField label="Context lines around changes" placeholder="60" min={0} value={v.engine.context_lines} onChange={eng("context_lines")} />
           <NumField label="Review passes" placeholder="1" min={0} max={3} value={v.engine.passes} onChange={eng("passes")} hint={<Sub>2 or 3 catch more, for one more model call each.</Sub>} />

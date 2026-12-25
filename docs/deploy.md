@@ -36,7 +36,13 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
-- **v0.25.0, which the console image bundles,** works better with Claude models on Bedrock: it sends the reasoning
+- **v0.26.0, which the console image bundles,** reviews a merge request with more files than the limit (Settings →
+  Review engine → **Files per review, at most**) in parts: the riskiest files first, the rest in the next reviews. It
+  isn't approved until all are reviewed. Before, such a merge request wasn't reviewed at all. On GitLab it also reviews
+  files whose diff the API leaves out because they are too big. When a merge request raises a library to a new major
+  version, it also looks for calls the new version breaks (needs the [checkout](#checkout-for-cross-file-context)). Score
+  labels are removed when a new commit couldn't be reviewed. No new settings.
+- **v0.25.0** works better with Claude models on Bedrock: it sends the reasoning
   effort in Claude's own format, asks for the answer as a JSON schema, and passes a refused request to the next
   fallback model. An answer it can't read is asked for once more, with any model. It adds a setting:
   Models → **Service tier** (`service_tier`: `default`, `priority`, `flex` or `reserved`, Bedrock). `flex` costs
@@ -366,7 +372,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.25.0 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.26.0 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }

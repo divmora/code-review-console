@@ -7,7 +7,7 @@ import { useQueryState } from "../urlstate";
 import { ExplainedError, type Explanation } from "../hosterr";
 import { ago, fmtDur, fmtNum, fmtDateTime, utcTitle } from "../format";
 import { Empty, errMsg, Locked, NativeSelect, Note, Panel, SidePanel, StateBadge, Sub, Toolbar, useFeature, useMe, useToast } from "../ui";
-import { LabelReasons, LabelsLeftOut, RunInfo, ScoreBases } from "../reviewinfo";
+import { LabelReasons, LabelsLeftOut, PartlyReviewed, RunInfo, ScoreBases } from "../reviewinfo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -258,6 +258,7 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
               {d.ended === "merged" && " To make merges wait for the review, require the bot's commit status before merging (see the documentation)."}
             </div>
           )}
+          <PartlyReviewed r={r} />
           {r.summary && (
             <div>
               <h3 className="mb-1 font-semibold">Summary</h3>

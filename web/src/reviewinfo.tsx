@@ -6,7 +6,9 @@ import { fmtNum } from "./format";
 // cross_checked: "X is missing" findings that another changed file answers,
 // posted as questions. 0.14.0 adds prompt-cache tokens per call
 // (cache_read_tokens, cache_write_tokens) and prompt_layout. 0.15.0 names the
-// rule that left a label out (labels.skipped). Older results have
+// rule that left a label out (labels.skipped). 0.26.0 adds coverage (a merge
+// request over the file limit is reviewed in parts) and, to upgrades, the
+// calls a major library upgrade may break (changed_used). Older results have
 // none of it, and the sections are left out.
 
 type ScoreBasis = {
@@ -93,15 +95,52 @@ export function LabelReasons({ r }: { r: any }) {
   );
 }
 
+type Coverage = { files: number; reviewed: number; over_limit?: number };
+
+// PartlyReviewed says that files over the limit were left for the next review.
+export function PartlyReviewed({ r }: { r: any }) {
+  const c: Coverage | undefined = r?.coverage;
+  if (!c?.over_limit) return null;
+  return (
+    <div className="rounded-md border border-warning/60 p-3 text-muted-foreground">
+      <div className="mb-1 font-medium text-foreground">{fmtNum(c.reviewed)} of {fmtNum(c.files)} changed files reviewed so far</div>
+      This merge request has more files than one review takes, so the riskiest went first. {fmtNum(c.over_limit)}{" "}
+      {c.over_limit === 1 ? "file is" : "files are"} not reviewed yet, and the bot won't approve until all are.
+    </div>
+  );
+}
+
+type UsedAPI = { name: string; total: number; uses?: string[] };
+type Upgrade = { library: string; from: string; to: string; still_used?: UsedAPI[]; changed_used?: UsedAPI[]; note?: string };
+
+// Upgrades lists the major library upgrades and the code they may break.
+function Upgrades({ list }: { list: Upgrade[] }) {
+  const uses = (l: UsedAPI[]) => l.map((a) => a.name + (a.uses?.length ? " (" + a.uses[0] + (a.total > 1 ? ` and ${a.total - 1} more` : "") + ")" : "")).join(", ");
+  return (
+    <ul className="grid gap-1">
+      {list.map((u) => (
+        <li key={u.library} className="break-words">
+          Major upgrade: <span className="text-foreground">{u.library}</span> {u.from} → {u.to}
+          {u.still_used?.length ? "; may have removed " + uses(u.still_used) : ""}
+          {u.changed_used?.length ? "; may break " + uses(u.changed_used) : ""}
+          {!u.still_used?.length && !u.changed_used?.length && !u.note ? "; nothing found that it breaks" : ""}
+          {u.note ? " — " + u.note : ""}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function RunInfo({ r }: { r: any }) {
   const truncated: string[] = r?.truncated ?? [];
   const calls: LLMCall[] = r?.llm_calls ?? [];
   const cf: CrossFile | undefined = r?.cross_file;
   const crossChecked: number = r?.cross_checked ?? 0;
   const layout: string = r?.prompt_layout ?? "";
+  const upgrades: Upgrade[] = r?.upgrades ?? [];
   const cached = calls.some((c) => c.cache_read_tokens || c.cache_write_tokens);
   const sum = (k: "cache_read_tokens" | "cache_write_tokens") => calls.reduce((n, c) => n + (c[k] ?? 0), 0);
-  if (!truncated.length && !calls.length && !cf && !crossChecked && !layout) return null;
+  if (!truncated.length && !calls.length && !cf && !crossChecked && !layout && !upgrades.length) return null;
   return (
     <div className="grid gap-2 text-xs text-muted-foreground">
       {cf && (
@@ -111,6 +150,7 @@ export function RunInfo({ r }: { r: any }) {
           {cf.note ? " — " + cf.note : ""}
         </p>
       )}
+      {upgrades.length > 0 && <Upgrades list={upgrades} />}
       {(layout || cached) && (
         <p>
           {layout && <>Prompt layout: {layout === "shared" ? "shared (the diff first in every step)" : layout === "per_step" ? "per step" : layout}</>}

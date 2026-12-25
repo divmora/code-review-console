@@ -148,6 +148,20 @@ func TestLocalCancelKillsProcess(t *testing.T) {
 	}
 }
 
+// code-review-bot 0.26.0 reviews a pull request over max_files in parts.
+func TestParseOutputCoverage(t *testing.T) {
+	for out, want := range map[string][2]int{
+		`{"reviewed":["a"],"coverage":{"files":400,"reviewed":150,"over_limit":250}}`: {150, 400},
+		`{"reviewed":["a"],"coverage":{"files":2,"reviewed":1}}`:                      {}, // skipped for another reason
+		`{"reviewed":["a"]}`: {},
+	} {
+		res, err := ParseOutput("review", []byte(out))
+		if err != nil || res.CoveredFiles != want[0] || res.ChangedFiles != want[1] {
+			t.Errorf("%s: %d of %d, %v", out, res.CoveredFiles, res.ChangedFiles, err)
+		}
+	}
+}
+
 func TestParseOutputSkippedFilesList(t *testing.T) {
 	out := `{"too_large":true,"posted":0,"skipped":[{"path":"a.php","reason":"deleted"}],"reviewed":[],"model":"m"}`
 	res, err := ParseOutput("review", []byte(out))
