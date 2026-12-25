@@ -66,8 +66,12 @@ type Result struct {
 	TokensOut int
 	Model     string
 	Partial   bool // some batches failed
-	TooLarge  bool
-	Answer    string // for ask
+	TooLarge  bool // over max_files, nothing reviewed (before code-review-bot 0.26.0)
+	// ChangedFiles and CoveredFiles say how much of the pull request has been
+	// reviewed so far, when files over max_files were left for the next review
+	// (code-review-bot 0.26.0; else both 0).
+	ChangedFiles, CoveredFiles int
+	Answer                     string // for ask
 	// Scores are the review's scores (nil when the CLI gave none).
 	Scores *Scores
 	// Approval is what the CLI did with the bot's approval (approved,
@@ -295,14 +299,19 @@ func ParseOutput(kind string, stdout []byte) (*Result, error) {
 		Model      string          `json:"model"`
 		Errors     []any           `json:"errors"`
 		TooLarge   bool            `json:"too_large"`
-		Scores     *Scores         `json:"scores"`
-		Approval   string          `json:"approval"`
-		ApprovalR  string          `json:"approval_reason"`
-		Stale      bool            `json:"stale"`
-		CurHead    string          `json:"current_head_sha"`
-		MergedDR   bool            `json:"merged_during_review"`
-		ClosedDR   bool            `json:"closed_during_review"`
-		Usage      struct {
+		Coverage   struct {
+			Files     int `json:"files"`
+			Reviewed  int `json:"reviewed"`
+			OverLimit int `json:"over_limit"`
+		} `json:"coverage"`
+		Scores    *Scores `json:"scores"`
+		Approval  string  `json:"approval"`
+		ApprovalR string  `json:"approval_reason"`
+		Stale     bool    `json:"stale"`
+		CurHead   string  `json:"current_head_sha"`
+		MergedDR  bool    `json:"merged_during_review"`
+		ClosedDR  bool    `json:"closed_during_review"`
+		Usage     struct {
 			InputTokens  int `json:"InputTokens"`
 			OutputTokens int `json:"OutputTokens"`
 		} `json:"usage"`
@@ -335,6 +344,9 @@ func ParseOutput(kind string, stdout []byte) (*Result, error) {
 	res.Posted, res.Rejected, res.Files, res.Model = v.Posted, v.Rejected, len(v.Reviewed), v.Model
 	res.TokensIn, res.TokensOut = v.Usage.InputTokens, v.Usage.OutputTokens
 	res.Partial, res.TooLarge = len(v.Errors) > 0, v.TooLarge
+	if v.Coverage.OverLimit > 0 {
+		res.ChangedFiles, res.CoveredFiles = v.Coverage.Files, v.Coverage.Reviewed
+	}
 	res.Approval, res.ApprovalReason = v.Approval, v.ApprovalR
 	res.Stale, res.CurrentHead = v.Stale, v.CurHead
 	switch {

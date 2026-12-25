@@ -544,6 +544,8 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 			rep.Note = "too many files for an automatic review"
 		case res.Partial:
 			rep.Note = "partial review"
+		case res.ChangedFiles > 0:
+			rep.Note = fmt.Sprintf("%d of %d changed files reviewed so far, over the limit of files per review", res.CoveredFiles, res.ChangedFiles)
 		case res.Ended != "" || res.Approval == "not_needed":
 			// Merged or closed while the review ran (code-review-bot
 			// 0.15.0, its issue #84): the findings were posted, nothing to approve.
