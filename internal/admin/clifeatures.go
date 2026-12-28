@@ -11,8 +11,9 @@ import (
 
 // checkEngineCLI refuses review engine settings that need a newer CLI:
 // cross-file context (review.cross_file) needs 0.10.0, the prompt layout
-// (review.prompt_layout) 0.14.0. Older releases ignore the keys in reviews
-// but fail "console check-config".
+// (review.prompt_layout) 0.14.0, the budget for deleted files
+// (review.deletion_batches) 0.27.0. Older releases ignore the keys in
+// reviews but fail "console check-config".
 func (a *Admin) checkEngineCLI(ctx context.Context, e tuning.Engine) error {
 	var need []cliNeed
 	if !e.CrossFile.Empty() {
@@ -20,6 +21,9 @@ func (a *Admin) checkEngineCLI(ctx context.Context, e tuning.Engine) error {
 	}
 	if e.PromptLayout != "" {
 		need = append(need, cliNeed{"prompt_layout", config.PromptCachingCLIVersion})
+	}
+	if e.DeletionBatches != 0 {
+		need = append(need, cliNeed{"deletion_batches", config.DeletionsCLIVersion})
 	}
 	return a.requireCLI(ctx, need...)
 }

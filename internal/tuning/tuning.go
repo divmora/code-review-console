@@ -161,8 +161,12 @@ type Engine struct {
 	// shared or per_step. shared puts the PR and diff first in the review
 	// and verification prompts so a model that caches prompts reads them
 	// back instead of writing them again. Empty: the CLI's default (auto).
-	PromptLayout string         `json:"prompt_layout,omitempty" yaml:"prompt_layout,omitempty"`
-	Defaults     map[string]any `json:"defaults,omitempty" yaml:"defaults,omitempty"`
+	PromptLayout string `json:"prompt_layout,omitempty" yaml:"prompt_layout,omitempty"`
+	// DeletionBatches is review.deletion_batches (code-review-bot 0.27.0):
+	// how much of a PR's deleted files one review reads, in batches of
+	// BatchTokens; the next review reads on. 0: the CLI's default (3).
+	DeletionBatches int            `json:"deletion_batches,omitempty" yaml:"deletion_batches,omitempty"`
+	Defaults        map[string]any `json:"defaults,omitempty" yaml:"defaults,omitempty"`
 }
 
 // CrossFile is the CLI's review.cross_file (zero values: its defaults).
@@ -189,7 +193,7 @@ func (e Engine) Map() map[string]any {
 // engineKeys are the review: keys the CLI knows; defaultKeys the keys of
 // review.defaults (a repository config).
 var (
-	engineKeys  = []string{"concurrency", "batch_tokens", "max_files", "full_file_max_lines", "context_lines", "passes", "verify", "verify_model", "verify_can_drop", "verify_can_add", "repo_config_file", "cross_file", "prompt_layout", "defaults"}
+	engineKeys  = []string{"concurrency", "batch_tokens", "max_files", "full_file_max_lines", "context_lines", "passes", "verify", "verify_model", "verify_can_drop", "verify_can_add", "repo_config_file", "cross_file", "prompt_layout", "deletion_batches", "defaults"}
 	defaultKeys = map[string]bool{
 		"profile": true, "learnings": true, "instructions": true, "path_instructions": true, "path_filters": true,
 		"max_comments": true, "min_severity": true, "language": true, "poem": true, "auto_review": true, "guidelines": true,
@@ -403,6 +407,7 @@ func (e Engine) Validate(profiles map[string]bool) error {
 	for name, v := range map[string][3]int{
 		"concurrency": {e.Concurrency, 0, 32}, "batch tokens": {e.BatchTokens, 0, 1_000_000}, "max files": {e.MaxFiles, 0, 10_000},
 		"full file max lines": {e.FullFileMaxLines, 0, 100_000}, "context lines": {e.ContextLines, 0, 10_000}, "passes": {e.Passes, 0, 3},
+		"deletion batches": {e.DeletionBatches, 0, 100},
 	} {
 		if v[0] < v[1] || v[0] > v[2] {
 			return fmt.Errorf("%s must be between %d and %d (0 = the CLI's default)", name, v[1], v[2])

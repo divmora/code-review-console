@@ -132,6 +132,10 @@ type Approval struct {
 	// (0: off). Only code-review-bot 0.10.0 and later take it.
 	MinSecurityScore int
 	Withdraw         bool
+	// UnusedDeletions counts a deleted file no model reads as checked when
+	// nothing left in the repository names it. Only code-review-bot 0.27.0
+	// and later take it.
+	UnusedDeletions bool
 }
 
 // policyInConfig reports whether the CLI takes the approval rule and the
@@ -527,6 +531,9 @@ func reviewPolicy(t Task) ([]byte, error) {
 		// releases ignore it in reviews but reject it in config validate.
 		if ok, _ := config.CLIAtLeast(t.CLIVersion, config.SecurityScoreCLIVersion); ok {
 			approve["min_security_score"] = a.MinSecurityScore
+		}
+		if ok, _ := config.CLIAtLeast(t.CLIVersion, config.DeletionsCLIVersion); ok {
+			approve["unused_deletions"] = a.UnusedDeletions
 		}
 		review["approve"] = approve
 	}

@@ -71,7 +71,12 @@ func newGitServer(t *testing.T) *gitServer {
 	run(t, root, "clone", "-q", "--bare", work, bare)
 	run(t, work, "push", "-q", bare, head+":refs/pull/7/head")
 	run(t, bare, "config", "http.receivepack", "false")
+	return serveGit(t, root, head)
+}
 
+// serveGit serves the bare repository root/o/r.git.
+func serveGit(t *testing.T, root, head string) *gitServer {
+	t.Helper()
 	backend := filepath.Join(run(t, root, "--exec-path"), "git-http-backend")
 	h := &cgi.Handler{Path: backend, Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"}}
 	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:good"))
