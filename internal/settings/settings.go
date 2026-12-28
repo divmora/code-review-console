@@ -50,12 +50,16 @@ type Stored struct {
 	// ApproveMinSecurityScore, above 0, also needs the security score at
 	// least that high (code-review-bot 0.10.0; nil: 50, the CLI's
 	// default). ApproveWithdraw removes the bot's approval when a later
-	// review doesn't pass. Rules can turn Approve on or off.
+	// review doesn't pass. ApproveUnusedDeletions counts a deleted file no
+	// model reads (an image, a minified or vendored file) as checked when
+	// nothing left in the repository names it (code-review-bot 0.27.0; off
+	// by default). Rules can turn Approve on or off.
 	Approve                 *bool  `json:"approve,omitempty"`
 	ApproveBlock            string `json:"approve_block,omitempty"`
 	ApproveMinScore         *int   `json:"approve_min_score,omitempty"`
 	ApproveMinSecurityScore *int   `json:"approve_min_security_score,omitempty"`
 	ApproveWithdraw         *bool  `json:"approve_withdraw,omitempty"`
+	ApproveUnusedDeletions  *bool  `json:"approve_unused_deletions,omitempty"`
 	// Retention in days for review history and webhook deliveries.
 	ReviewRetentionDays *int `json:"review_retention_days,omitempty"`
 	// Learnings: capture team decisions from replies, and whether new ones
@@ -113,6 +117,7 @@ type Effective struct {
 	ApproveMinScore       int               `json:"approve_min_score"`
 	ApproveMinSecurity    int               `json:"approve_min_security_score"`
 	ApproveWithdraw       bool              `json:"approve_withdraw"`
+	ApproveUnused         bool              `json:"approve_unused_deletions"`
 	ReviewRetentionDays   int               `json:"review_retention_days"`
 	LearningsEnabled      bool              `json:"learnings_enabled"`
 	DailyTokenBudget      int64             `json:"daily_token_budget"`
@@ -219,6 +224,7 @@ func (s *Service) resolve(st Stored) Effective {
 	pick("commit_status", &e.CommitStatus, st.CommitStatus)
 	pick("approve", &e.Approve, st.Approve)
 	pick("approve_withdraw", &e.ApproveWithdraw, st.ApproveWithdraw)
+	pick("approve_unused_deletions", &e.ApproveUnused, st.ApproveUnusedDeletions)
 	e.Source["approve_block"] = "config"
 	if st.ApproveBlock != "" {
 		e.ApproveBlock, e.Source["approve_block"] = st.ApproveBlock, "database"

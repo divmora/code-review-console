@@ -117,15 +117,15 @@ func TestApprovalSettings(t *testing.T) {
 	st := storetest.New()
 	s := New(&config.Config{}, st)
 	e := s.Get(context.Background())
-	if e.Approve || e.ApproveBlock != "major" || e.ApproveMinScore != 0 || e.ApproveMinSecurity != DefaultApproveMinSecurityScore || !e.ApproveWithdraw || e.Base().Approve {
-		t.Errorf("defaults: off, blocked by major, withdraw on: %+v", e)
+	if e.Approve || e.ApproveBlock != "major" || e.ApproveMinScore != 0 || e.ApproveMinSecurity != DefaultApproveMinSecurityScore || !e.ApproveWithdraw || e.ApproveUnused || e.Base().Approve {
+		t.Errorf("defaults: off, blocked by major, withdraw on, unused deletions off: %+v", e)
 	}
 	on, off, score := true, false, 80
-	if _, err := s.Put(context.Background(), Stored{Approve: &on, ApproveBlock: "none", ApproveMinScore: &score, ApproveWithdraw: &off}, "a@x"); err != nil {
+	if _, err := s.Put(context.Background(), Stored{Approve: &on, ApproveBlock: "none", ApproveMinScore: &score, ApproveWithdraw: &off, ApproveUnusedDeletions: &on}, "a@x"); err != nil {
 		t.Fatal(err)
 	}
 	e = s.Get(context.Background())
-	if !e.Approve || e.ApproveBlock != "none" || e.ApproveMinScore != 80 || e.ApproveWithdraw || !e.Base().Approve {
+	if !e.Approve || e.ApproveBlock != "none" || e.ApproveMinScore != 80 || e.ApproveWithdraw || !e.ApproveUnused || !e.Base().Approve {
 		t.Errorf("saved: %+v", e)
 	}
 	for _, bad := range []Stored{{ApproveBlock: "high"}, {ApproveMinScore: ptr(101)}, {ApproveMinScore: ptr(-1)}, {ApproveMinSecurityScore: ptr(101)}, {ApproveMinSecurityScore: ptr(-1)}} {

@@ -8,7 +8,8 @@ import { fmtNum } from "./format";
 // (cache_read_tokens, cache_write_tokens) and prompt_layout. 0.15.0 names the
 // rule that left a label out (labels.skipped). 0.26.0 adds coverage (a merge
 // request over the file limit is reviewed in parts) and, to upgrades, the
-// calls a major library upgrade may break (changed_used). Older results have
+// calls a major library upgrade may break (changed_used). 0.27.1 names the
+// commit .codereview.yaml was read from (config_source). Older results have
 // none of it, and the sections are left out.
 
 type ScoreBasis = {
@@ -19,6 +20,7 @@ type LLMCall = {
   step: string; model: string; stop_reason?: string; input_tokens?: number; output_tokens?: number;
   truncated_retries?: number; error?: string; cache_read_tokens?: number; cache_write_tokens?: number;
 };
+type ConfigSource = { branch?: string; sha: string; fallback?: string };
 type CrossFile = { source?: string; symbols: number; call_sites: number; definitions: number; note?: string };
 
 const severities = ["critical", "major", "minor", "nitpick"];
@@ -138,11 +140,18 @@ export function RunInfo({ r }: { r: any }) {
   const crossChecked: number = r?.cross_checked ?? 0;
   const layout: string = r?.prompt_layout ?? "";
   const upgrades: Upgrade[] = r?.upgrades ?? [];
+  const source: ConfigSource | undefined = r?.config_source;
   const cached = calls.some((c) => c.cache_read_tokens || c.cache_write_tokens);
   const sum = (k: "cache_read_tokens" | "cache_write_tokens") => calls.reduce((n, c) => n + (c[k] ?? 0), 0);
-  if (!truncated.length && !calls.length && !cf && !crossChecked && !layout && !upgrades.length) return null;
+  if (!truncated.length && !calls.length && !cf && !crossChecked && !layout && !upgrades.length && !source) return null;
   return (
     <div className="grid gap-2 text-xs text-muted-foreground">
+      {source && (
+        <p className="break-words">
+          Repository settings read from {source.fallback ? "the base commit" : source.branch || "the target branch"} at {source.sha.slice(0, 7)}
+          {source.fallback ? " — " + source.fallback : ""}
+        </p>
+      )}
       {cf && (
         <p>
           Cross-file context{cf.source ? " (" + cf.source + ")" : ""}:{" "}

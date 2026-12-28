@@ -45,7 +45,7 @@ test-db: $(UI_INDEX)
 # End-to-end with the real codereview CLI (local + docker executors).
 test-e2e:
 	@cd $(BOT_DIR) && go build -o bin/codereview ./cmd/codereview && docker build -q -t code-review-bot:e2e . >/dev/null
-	@CRB_E2E_BIN=$(abspath $(BOT_DIR))/bin/codereview go test -count=1 -run TestEndToEnd ./internal/server/
+	@CRB_E2E_BIN=$(abspath $(BOT_DIR))/bin/codereview go test -count=1 -run TestEndToEnd ./internal/server/ ./internal/executor/
 	@CRB_E2E_IMAGE=code-review-bot:e2e go test -count=1 -run TestEndToEnd ./internal/server/
 
 fmt:

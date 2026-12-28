@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -150,5 +151,21 @@ func TestPolicySecurityScore(t *testing.T) {
 	env, _ := Env(Task{Kind: "review", URL: "u", CLIVersion: "0.10.0", Approval: &Approval{}, ConfigYAML: []byte(jobYAML)})
 	if !strings.Contains(env["CODEREVIEW_CONFIG_YAML"], "min_security_score: 0") {
 		t.Errorf("an explicit 0 must be written:\n%s", env["CODEREVIEW_CONFIG_YAML"])
+	}
+}
+
+// 0.27.0 and later are told whether unused deleted files count as checked;
+// older releases don't know the key.
+func TestPolicyUnusedDeletions(t *testing.T) {
+	for v, want := range map[string]bool{"0.10.0": false, "0.26.1": false, "0.27.0": true, "0.27.1": true, "": true} {
+		for _, on := range []bool{true, false} {
+			env, err := Env(Task{Kind: "review", URL: "u", CLIVersion: v, Approval: &Approval{UnusedDeletions: on}, ConfigYAML: []byte(jobYAML)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(env["CODEREVIEW_CONFIG_YAML"], "unused_deletions: "+strconv.FormatBool(on)); got != want {
+				t.Errorf("%q: unused_deletions %v written = %v, want %v", v, on, got, want)
+			}
+		}
 	}
 }

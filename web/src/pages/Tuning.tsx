@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 type Engine = {
   concurrency?: number; batch_tokens?: number; max_files?: number; full_file_max_lines?: number; context_lines?: number; passes?: number;
   verify?: boolean | null; verify_model?: string; verify_can_drop?: string; verify_can_add?: boolean; repo_config_file?: string;
-  prompt_layout?: string;
+  prompt_layout?: string; deletion_batches?: number;
   defaults?: Record<string, unknown>;
   cross_file?: { enabled?: boolean | null; max_symbols?: number; max_call_sites?: number; max_tokens?: number } | null;
 };
@@ -157,6 +157,7 @@ export default function Tuning() {
           <NumField label="Model calls at once, per review" placeholder="4" min={0} max={32} value={v.engine.concurrency} onChange={eng("concurrency")} />
           <NumField label="Tokens per model call" placeholder="40000" min={0} value={v.engine.batch_tokens} onChange={eng("batch_tokens")} />
           <NumField label="Files per review, at most" placeholder="150" min={0} value={v.engine.max_files} onChange={eng("max_files")} hint={<Sub>In a larger merge request the riskiest files go first and the next review continues with the rest; it isn't approved until all are reviewed. Before code-review-bot 0.26.0, a larger one isn't reviewed at all.</Sub>} />
+          <NumField label="Deleted code per review (model calls)" placeholder="3" min={0} max={100} value={v.engine.deletion_batches} onChange={eng("deletion_batches")} hint={<Sub>How many calls' worth of deleted files one review reads; the next review reads on, and the merge request isn't approved until all is read. Raise it when large removals take too many reviews; each call costs tokens. Needs code-review-bot 0.27.0 or later.</Sub>} />
           <NumField label="Send whole files up to (lines)" placeholder="800" min={0} value={v.engine.full_file_max_lines} onChange={eng("full_file_max_lines")} />
           <NumField label="Context lines around changes" placeholder="60" min={0} value={v.engine.context_lines} onChange={eng("context_lines")} />
           <NumField label="Review passes" placeholder="1" min={0} max={3} value={v.engine.passes} onChange={eng("passes")} hint={<Sub>2 or 3 catch more, for one more model call each.</Sub>} />
@@ -199,7 +200,7 @@ export default function Tuning() {
           <Field label="Repository config file">
             <Input placeholder=".codereview.yaml" value={v.engine.repo_config_file || ""} onChange={(e) => eng("repo_config_file")(e.target.value)} />
           </Field>
-          <Field label="Cross-file context" hint={<Sub>Adds call sites and definitions from other files to the prompts, found with git grep in a checkout of the pull request. Review jobs run without a checkout today, so reviews say "no git checkout" under Cross-file in their details. Needs code-review-bot 0.10.0 or later.</Sub>}>
+          <Field label="Cross-file context" hint={<Sub>Adds call sites and definitions from other files to the prompts, found with git grep in a checkout of the pull request. A repository too large to fetch is reviewed without it, and the review's details say "no git checkout". Needs code-review-bot 0.10.0 or later.</Sub>}>
             <NativeSelect value={crossFile} onChange={(e) => setCF("enabled")(e.target.value === "" ? null : e.target.value === "true")}>
               <option value="">CLI default (on)</option>
               <option value="true">On</option>

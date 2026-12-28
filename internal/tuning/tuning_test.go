@@ -132,6 +132,7 @@ func TestValidate(t *testing.T) {
 		"console env":   {func(s *Settings) { s.ExtraEnv = []string{"CODEREVIEW_CONSOLE_SECRET_KEY"} }, "console's own"},
 		"bad env":       {func(s *Settings) { s.ExtraEnv = []string{"lower"} }, "environment variable"},
 		"passes":        {func(s *Settings) { s.Engine.Passes = 4 }, "passes"},
+		"deletions":     {func(s *Settings) { s.Engine.DeletionBatches = 101 }, "deletion batches"},
 		"can drop":      {func(s *Settings) { s.Engine.VerifyCanDrop = "some" }, "verify can drop"},
 		"prompt layout": {func(s *Settings) { s.Engine.PromptLayout = "cached" }, "prompt layout"},
 		"verify model":  {func(s *Settings) { s.Engine.VerifyModel = "nope" }, "not a model profile"},

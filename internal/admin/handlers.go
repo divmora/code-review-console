@@ -704,6 +704,7 @@ type settingsReq struct {
 	ApproveMinScore       int              `json:"approve_min_score"`
 	ApproveMinSecurity    *int             `json:"approve_min_security_score"` // nil: 50
 	ApproveWithdraw       *bool            `json:"approve_withdraw"`           // nil: on
+	ApproveUnused         bool             `json:"approve_unused_deletions"`
 	ReviewRetentionDays   int              `json:"review_retention_days"`
 	LearningsEnabled      bool             `json:"learnings_enabled"`
 	DailyTokenBudget      int64            `json:"daily_token_budget"`
@@ -744,7 +745,7 @@ func (a *Admin) apiPutSettings(w http.ResponseWriter, r *http.Request, s *store.
 		SkipBranchSync: &req.SkipBranchSync, SyncSourceBranches: cleanList(req.SyncSourceBranches),
 		ScoreLabels: &req.ScoreLabels, CommitStatus: &req.CommitStatus,
 		Approve: &req.Approve, ApproveBlock: strings.ToLower(strings.TrimSpace(req.ApproveBlock)), ApproveMinScore: &req.ApproveMinScore,
-		ApproveMinSecurityScore: req.ApproveMinSecurity, ApproveWithdraw: req.ApproveWithdraw,
+		ApproveMinSecurityScore: req.ApproveMinSecurity, ApproveWithdraw: req.ApproveWithdraw, ApproveUnusedDeletions: &req.ApproveUnused,
 		LearningsEnabled: &req.LearningsEnabled, LearningsAutoActivate: &req.LearningsAutoActivate,
 		DailyTokenBudget: &req.DailyTokenBudget, RepoDailyTokenBudget: &req.RepoDailyTokenBudget,
 		ReviewRetentionDays: intOr(req.ReviewRetentionDays, 180), WebhookRetentionDays: intOr(req.WebhookRetentionDays, 14),
@@ -769,6 +770,12 @@ func (a *Admin) apiPutSettings(w http.ResponseWriter, r *http.Request, s *store.
 	if err := a.checkCLIFeatures(r.Context(), &st.ReviewDefaults); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
+	}
+	if req.ApproveUnused {
+		if err := a.requireCLI(r.Context(), cliNeed{"approvals with unused deleted files", config.DeletionsCLIVersion}); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
 	}
 	before := a.legacyDashboard(r.Context())
 	eff, err := a.settings().Put(r.Context(), st, s.Email)

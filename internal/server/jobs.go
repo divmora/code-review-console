@@ -488,7 +488,7 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 		t.ScoreLabels, t.CommitStatus = acc.ScoreLabels, acc.CommitStatus
 		if acc.Approve {
 			e := s.settings.Runtime(ctx)
-			t.Approval = &executor.Approval{Block: e.ApproveBlock, MinScore: e.ApproveMinScore, MinSecurityScore: e.ApproveMinSecurity, Withdraw: e.ApproveWithdraw}
+			t.Approval = &executor.Approval{Block: e.ApproveBlock, MinScore: e.ApproveMinScore, MinSecurityScore: e.ApproveMinSecurity, Withdraw: e.ApproveWithdraw, UnusedDeletions: e.ApproveUnused}
 		}
 		res, err := s.exec.Run(ctx, t)
 		if sup := SupersededBy(ctx); sup != nil {

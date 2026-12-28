@@ -36,7 +36,21 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
-- **v0.26.0, which the console image bundles,** reviews a merge request with more files than the limit (Settings →
+- **v0.27.1, which the console image bundles,** reads `.codereview.yaml` and the guideline files from the target
+  branch's current head, so a change merged there applies to merge requests that are already open, from their next
+  review. Before, they kept the settings of the commit they started from. A review's details name the commit. No new
+  settings.
+- **v0.27.0** can approve merge requests that remove an unused library. It adds two settings, which the admin panel
+  refuses while the Executor runs an older release:
+  - Settings → Approve merge requests → **Deleted files the bot doesn't read** (`review.approve.unused_deletions`,
+    off by default): a deleted image, minified, generated or vendored file no longer blocks approval when nothing
+    left in the repository names it. The search needs the [checkout](#checkout-for-cross-file-context) and cross-file
+    context on; without them such a file still blocks. It misses names put together at run time and uses in other
+    repositories. Deleted lockfiles always block.
+  - Settings → Review engine → **Deleted code per review** (`review.deletion_batches`, 3 by default): how much deleted
+    code one review reads, in model calls. A larger deletion is read in parts, over the next reviews, and isn't
+    approved until all of it is read.
+- **v0.26.0** reviews a merge request with more files than the limit (Settings →
   Review engine → **Files per review, at most**) in parts: the riskiest files first, the rest in the next reviews. It
   isn't approved until all are reviewed. Before, such a merge request wasn't reviewed at all. On GitLab it also reviews
   files whose diff the API leaves out because they are too big. When a merge request raises a library to a new major
@@ -372,7 +386,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.26.0 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.27.1 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }

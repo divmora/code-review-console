@@ -69,6 +69,12 @@ const PromptCachingCLIVersion = "0.14.0"
 // "console check-config".
 const ServiceTierCLIVersion = "0.25.0"
 
+// DeletionsCLIVersion is the first CLI with the deletion settings of
+// code-review-bot issue #149: review.approve.unused_deletions and
+// review.deletion_batches. Older releases ignore them in reviews but fail
+// "console check-config".
+const DeletionsCLIVersion = "0.27.0"
+
 // CLIAtLeast reports whether v is at least min. known is false for
 // versions that are not a release (development builds, latest, digests).
 func CLIAtLeast(v, min string) (ok, known bool) {
