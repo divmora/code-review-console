@@ -1,8 +1,10 @@
 # Fetches the pull request's head commit into $CODEREVIEW_CHECKOUT_DIR so
 # the codereview CLI can look up call sites and definitions in other files
-# (review.cross_file, git grep at the head commit). Best effort: it always
-# exits 0 and leaves an empty directory when the fetch fails, so the review
-# runs as it would without a checkout.
+# (review.cross_file, git grep at the head commit), and then the base commit,
+# where it looks for what the pull request deletes (issue #256). Best effort:
+# it always exits 0. When the head can't be fetched it leaves an empty
+# directory, so the review runs as it would without a checkout; when only the
+# base can't, it keeps the head.
 #
 # Only git objects are fetched (git init + git fetch --depth 1 into a ref):
 # nothing from the pull request is written as a file, so a codereview.yaml or
@@ -13,42 +15,65 @@
 #   CODEREVIEW_CHECKOUT_DIR      where to fetch (created, emptied first)
 #   CODEREVIEW_CHECKOUT_URL      the repository's HTTPS clone URL
 #   CODEREVIEW_CHECKOUT_REFS     refs to try in order (space separated)
+#   CODEREVIEW_CHECKOUT_BASE     the base commit's SHA ("" for none)
 #   CODEREVIEW_CHECKOUT_AUTH     Authorization header value ("" for none)
 #   CODEREVIEW_CHECKOUT_INSECURE 1 to skip TLS verification (the host's setting)
-#   CODEREVIEW_CHECKOUT_MAX_KB   stop when .git grows past this many KiB
-#   CODEREVIEW_CHECKOUT_TIMEOUT  stop after this many seconds
+#   CODEREVIEW_CHECKOUT_MAX_KB   stop when .git (both commits) grows past this many KiB
+#   CODEREVIEW_CHECKOUT_TIMEOUT  stop after this many seconds in all
 dir="$CODEREVIEW_CHECKOUT_DIR"
 log() { echo "checkout: $*" >&2; }
 
-fetch_one() {
-	ref="$1"
-	git -C "$dir" fetch -q --depth=1 --no-tags --no-recurse-submodules "$CODEREVIEW_CHECKOUT_URL" "+$ref:refs/codereview/head" &
+# The time limit is for all fetches together.
+ticks=0
+
+# fetch WHAT OTHERWISE REFSPEC fetches one commit. It returns 1 when git
+# fails, and 2 when a limit stopped it (logged with WHAT and OTHERWISE).
+fetch() {
+	git -C "$dir" fetch -q --depth=1 --no-tags --no-recurse-submodules "$CODEREVIEW_CHECKOUT_URL" "$3" &
 	pid=$!
-	ticks=0
 	limit=$(( ${CODEREVIEW_CHECKOUT_TIMEOUT:-120} * 5 ))
 	while kill -0 "$pid" 2>/dev/null; do
 		sleep 0.2
 		ticks=$((ticks + 1))
 		if [ "$ticks" -ge "$limit" ]; then
-			log "fetching $ref took longer than ${CODEREVIEW_CHECKOUT_TIMEOUT:-120}s; reviewing without a checkout"
+			log "fetching $1 took longer than ${CODEREVIEW_CHECKOUT_TIMEOUT:-120}s; $2"
 			kill "$pid" 2>/dev/null
 			wait "$pid" 2>/dev/null
 			return 2
 		fi
-		too_large && { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 2; }
+		too_large "$1" "$2" && { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 2; }
 	done
 	wait "$pid" || return 1
-	too_large && return 2
+	too_large "$1" "$2" && return 2
 	return 0
 }
 
 too_large() {
 	kb=$(du -sk "$dir/.git" 2>/dev/null | cut -f1)
 	if [ "${kb:-0}" -gt "${CODEREVIEW_CHECKOUT_MAX_KB:-524288}" ]; then
-		log "the pull request's head commit is larger than ${CODEREVIEW_CHECKOUT_MAX_KB:-524288} KiB; reviewing without a checkout"
+		log "with $1 the checkout is larger than ${CODEREVIEW_CHECKOUT_MAX_KB:-524288} KiB; $2"
 		return 0
 	fi
 	return 1
+}
+
+# fetch_base adds the base commit, by its SHA. Its objects go to a directory
+# of their own, which git reads as an alternate only once the fetch worked:
+# a fetch that fails or is stopped is deleted and leaves the head as it was.
+# The server sends only what the head doesn't have.
+fetch_base() {
+	base="$CODEREVIEW_CHECKOUT_BASE"
+	mkdir -p "$dir/.git/base" "$dir/.git/objects/info" || return
+	if (
+		export GIT_OBJECT_DIRECTORY="$dir/.git/base" GIT_ALTERNATE_OBJECT_DIRECTORIES="$dir/.git/objects"
+		fetch "the base commit" "reviewing with the head commit only" "$base"
+	); then
+		echo ../base >"$dir/.git/objects/info/alternates"
+		log "fetched the base commit $base"
+	else
+		log "could not fetch the base commit $base"
+		rm -rf "$dir/.git/base"
+	fi
 }
 
 checkout() {
@@ -86,10 +111,11 @@ checkout() {
 		GIT_CONFIG_KEY_2=protocol.allow GIT_CONFIG_VALUE_2=never \
 		GIT_CONFIG_KEY_3=protocol.$proto.allow GIT_CONFIG_VALUE_3=always
 	for ref in $CODEREVIEW_CHECKOUT_REFS; do
-		fetch_one "$ref"
+		fetch "$ref" "reviewing without a checkout" "+$ref:refs/codereview/head"
 		case $? in
 		0)
 			log "fetched $ref ($(git -C "$dir" rev-parse --short refs/codereview/head 2>/dev/null))"
+			[ -z "$CODEREVIEW_CHECKOUT_BASE" ] || fetch_base
 			return 0
 			;;
 		2) return 1 ;;

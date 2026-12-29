@@ -461,7 +461,8 @@ func (k *Kubernetes) checkoutMaxKB() int64 {
 // checkoutInitEnv are the job Secret's keys the checkout init container
 // gets: what checkout.sh reads and the proxy settings, not the model keys.
 var checkoutInitEnv = []string{
-	"CODEREVIEW_CHECKOUT_DIR", "CODEREVIEW_CHECKOUT_URL", "CODEREVIEW_CHECKOUT_REFS", "CODEREVIEW_CHECKOUT_AUTH",
+	"CODEREVIEW_CHECKOUT_DIR", "CODEREVIEW_CHECKOUT_URL", "CODEREVIEW_CHECKOUT_REFS",
+	"CODEREVIEW_CHECKOUT_BASE", "CODEREVIEW_CHECKOUT_AUTH",
 	"CODEREVIEW_CHECKOUT_INSECURE", "CODEREVIEW_CHECKOUT_MAX_KB", "CODEREVIEW_CHECKOUT_TIMEOUT",
 	"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "SSL_CERT_FILE",
 }

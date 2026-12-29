@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/divmora/code-review-bot/pkg/vcs"
@@ -31,7 +33,15 @@ func TestReviewCheckout(t *testing.T) {
 		t.Errorf("github checkout: %+v", c)
 	}
 
-	gl := httptest.NewServer(http.NotFoundHandler())
+	base := strings.Repeat("b", 40)
+	gone := false // the API answers 404
+	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if gone || !strings.HasSuffix(r.URL.Path, "/merge_requests/4") {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"iid":4,"sha":"h","diff_refs":{"base_sha":%q,"head_sha":"h","start_sha":"s"}}`, base)
+	}))
 	defer gl.Close()
 	t.Setenv("CODEREVIEW_CONFIG", "")
 	cfg, _ := config.Load("")
@@ -49,8 +59,13 @@ func TestReviewCheckout(t *testing.T) {
 	secrets, _ = tgt.secrets(ctx)
 	c = s2.checkout(ctx, tgt, ref, secrets)
 	// The instance URL keeps its scheme and path prefix.
-	if c == nil || c.URL != gl.URL+"/gitlab/g/app.git" || c.Refs[0] != "refs/merge-requests/4/head" || c.Username != "oauth2" || c.Password != "glpat" {
+	if c == nil || c.URL != gl.URL+"/gitlab/g/app.git" || c.Refs[0] != "refs/merge-requests/4/head" || c.Username != "oauth2" || c.Password != "glpat" || c.Base != base {
 		t.Errorf("gitlab checkout: %+v", c)
+	}
+	// Without the base commit the head is still fetched.
+	gone = true
+	if c = s2.checkout(ctx, tgt, ref, secrets); c == nil || c.Refs[0] != "refs/merge-requests/4/head" || c.Base != "" {
+		t.Errorf("gitlab checkout without the API: %+v", c)
 	}
 
 	// Cross-file context turned off: no checkout.

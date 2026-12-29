@@ -25,14 +25,19 @@ type Checkout struct {
 	// Refs are tried in order: the PR's head ref (refs/pull/N/head,
 	// refs/merge-requests/N/head) or its source branch.
 	Refs []string
+	// Base is the full SHA of the PR's base commit, fetched after the head
+	// so the CLI can read what the PR deletes ("" for none). When it can't
+	// be fetched the head is kept.
+	Base string
 	// Username and Password are sent as HTTP Basic auth to URL's host only.
 	Username, Password string
 	// Insecure skips TLS verification (the code host's skip_tls_verify).
 	Insecure bool
 }
 
-// Checkout limits: a fetch past either is stopped and the review runs
-// without a checkout. The local and Docker executors keep checkouts in the
+// Checkout limits, for the head and base commits together: a fetch past
+// either is stopped, and the review runs without a checkout, or with the
+// head only when it was the base's fetch. The local and Docker executors keep checkouts in the
 // console's /tmp (times the queue's workers) and a memory-backed tmpfs, so
 // they get CheckoutMaxKB; review pods get KubeCheckoutMaxKB, at most half
 // of their /tmp limit (see checkoutMaxKB) so the fetch can't get the pod
@@ -52,6 +57,8 @@ func CheckoutScript() string { return checkoutScript }
 // checkoutDir is the directory, under the job's /tmp, that review pods and
 // containers fetch into and run the CLI in.
 const checkoutDir = "/tmp/src"
+
+var fullSHA = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
 var safeRef = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
@@ -91,6 +98,9 @@ func checkoutEnv(c *Checkout, dir string, maxKB int64) map[string]string {
 		"CODEREVIEW_CHECKOUT_REFS":    strings.Join(c.Refs, " "),
 		"CODEREVIEW_CHECKOUT_MAX_KB":  strconv.FormatInt(maxKB, 10),
 		"CODEREVIEW_CHECKOUT_TIMEOUT": strconv.Itoa(CheckoutTimeout),
+	}
+	if fullSHA.MatchString(c.Base) {
+		env["CODEREVIEW_CHECKOUT_BASE"] = c.Base
 	}
 	if c.Password != "" {
 		env["CODEREVIEW_CHECKOUT_AUTH"] = "Basic " + base64.StdEncoding.EncodeToString([]byte(c.Username+":"+c.Password))

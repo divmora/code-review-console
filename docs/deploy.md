@@ -529,14 +529,16 @@ Point the Deployment's liveness and readiness probes at `GET /healthz` on the se
 
 ### Checkout for cross-file context
 
-Before a review, every executor fetches the pull request's head commit (code-review-bot 0.10.0 or
-later, unless Settings → Review engine turns cross-file context off), so the CLI can look up call
-sites and definitions in other files with `git grep`:
+Before a review, every executor fetches the pull request's head and base commits (code-review-bot
+0.10.0 or later, unless Settings → Review engine turns cross-file context off), so the CLI can look up
+call sites and definitions in other files with `git grep`, and (0.27.3 or later) read what the pull
+request deletes, such as the old copy of an upgraded library:
 
 - **what**: `git fetch --depth 1` of the PR's head ref (`refs/pull/<n>/head` on GitHub,
   `refs/merge-requests/<n>/head` on GitLab, both also for PRs from forks; the source branch on
-  Bitbucket, so a Bitbucket PR from a fork has no checkout). Only git objects are written, no files:
-  nothing in the pull request (a `codereview.yaml`, hooks) takes effect.
+  Bitbucket, so a Bitbucket PR from a fork has no checkout), then of the base commit by its SHA. The
+  code host sends only what the head doesn't have, so the base usually adds little. Only git objects are
+  written, no files: nothing in the pull request (a `codereview.yaml`, hooks) takes effect.
 - **how**: over HTTPS to the repository's web host (`github.com` or your GitHub Enterprise host, your
   GitLab instance URL, `bitbucket.org`) with the job's own code host token, sent as an Authorization
   header to that host only (no redirects). Proxy (`HTTPS_PROXY`, `NO_PROXY`) and CA settings
@@ -544,15 +546,16 @@ sites and definitions in other files with `git grep`:
 - **where**: the local executor in a temporary directory (removed after the job), Docker in the
   container's `/tmp/src`, Kubernetes in a `checkout` init container (same image, resources and
   hardening, given only the checkout's variables, not the model keys) into the pod's `/tmp/src`.
-- **limits**: it stops after 2 minutes, or once it takes more than 256 MiB with the local and Docker
-  executors, 512 MiB on Kubernetes (at most half of `tmp_size_limit`, so the pod is not evicted; raise
-  it for large repositories). The local executor keeps a checkout per running review in the console's
+- **limits**, for both commits together: it stops after 2 minutes, or once it takes more than 256 MiB
+  with the local and Docker executors, 512 MiB on Kubernetes (at most half of `tmp_size_limit`, so the
+  pod is not evicted; raise it for large repositories). The local executor keeps a checkout per running review in the console's
   `/tmp`: size that for the queue's workers (the Helm chart's `tmpSizeLimit`). Docker's `/tmp` is a
   tmpfs, so a checkout counts towards the container's memory limit.
 
-A fetch that fails or stops never fails the review: it runs without a checkout, as before, and its
-details say "no git checkout in the working directory". The local executor logs why; with Docker it is
-in the job's logs (`checkout: ...` lines); on Kubernetes in the `checkout` container's log (kept until
+A fetch that fails or stops never fails the review. Without the head commit it runs without a checkout,
+and its details say "no git checkout in the working directory". Without only the base commit it runs with
+the head, and may miss a major library upgrade whose old version isn't in the diff. The local
+executor logs why; with Docker it is in the job's logs (`checkout: ...` lines); on Kubernetes in the `checkout` container's log (kept until
 the Job's TTL).
 
 ### Review pods' network access

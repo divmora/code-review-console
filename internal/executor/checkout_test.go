@@ -25,6 +25,7 @@ import (
 type gitServer struct {
 	URL  string // clone URL
 	Head string // refs/pull/7/head
+	Base string // the commit it started from; no ref points at it
 	srv  *httptest.Server
 }
 
@@ -53,12 +54,21 @@ func newGitServer(t *testing.T) *gitServer {
 		t.Fatal(err)
 	}
 	run(t, work, "add", ".")
+	run(t, work, "commit", "-q", "-m", "older")
+	// The PR deletes old.bin (2 MiB that doesn't compress).
+	big := make([]byte, 2<<20)
+	_, _ = rand.Read(big)
+	if err := os.WriteFile(filepath.Join(work, "old.bin"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(t, work, "add", ".")
 	run(t, work, "commit", "-q", "-m", "base")
+	base := run(t, work, "rev-parse", "HEAD")
+	run(t, work, "rm", "-q", "old.bin")
 	if err := os.WriteFile(filepath.Join(work, "b.go"), []byte("package a\n\nfunc use() { Helper() }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// 2 MiB that doesn't compress, for the size limit.
-	big := make([]byte, 2<<20)
 	_, _ = rand.Read(big)
 	if err := os.WriteFile(filepath.Join(work, "big.bin"), big, 0o644); err != nil {
 		t.Fatal(err)
@@ -66,12 +76,16 @@ func newGitServer(t *testing.T) *gitServer {
 	run(t, work, "add", ".")
 	run(t, work, "commit", "-q", "-m", "pr")
 	head := run(t, work, "rev-parse", "HEAD")
-	run(t, work, "reset", "-q", "--hard", "HEAD~1")
+	// main has moved on since the PR's base.
+	run(t, work, "reset", "-q", "--hard", base)
+	run(t, work, "commit", "-q", "--allow-empty", "-m", "later")
 	bare := filepath.Join(root, "o", "r.git")
 	run(t, root, "clone", "-q", "--bare", work, bare)
 	run(t, work, "push", "-q", bare, head+":refs/pull/7/head")
 	run(t, bare, "config", "http.receivepack", "false")
-	return serveGit(t, root, head)
+	g := serveGit(t, root, head)
+	g.Base = base
+	return g
 }
 
 // serveGit serves the bare repository root/o/r.git.
@@ -145,6 +159,49 @@ func TestCheckoutFetchesHead(t *testing.T) {
 	}
 	if strings.Contains(logs, "good") {
 		t.Error("the token must not be logged")
+	}
+}
+
+// The base commit is fetched by its SHA after the head, so the CLI can read
+// what the PR deletes (issue #256). When it can't be, the head stays usable
+// and nothing of the base is left.
+func TestCheckoutFetchesBase(t *testing.T) {
+	g := newGitServer(t)
+	for name, c := range map[string]struct {
+		base  string
+		maxKB int64
+		log   string
+		there bool
+	}{
+		"fetched":        {g.Base, CheckoutMaxKB, "fetched the base commit " + g.Base, true},
+		"unknown commit": {strings.Repeat("1", 40), CheckoutMaxKB, "could not fetch the base commit", false},
+		"too large":      {g.Base, 3 << 10, "larger than 3072 KiB; reviewing with the head commit only", false},
+		"not a SHA":      {"--upload-pack=x", CheckoutMaxKB, "fetched refs/pull/7/head", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, logs := runCheckout(t, &Checkout{URL: g.URL, Refs: []string{"refs/pull/7/head"}, Base: c.base, Username: "x-access-token", Password: "good"}, c.maxKB)
+			if !strings.Contains(logs, c.log) {
+				t.Errorf("logs: %s", logs)
+			}
+			if names := entries(t, dir); len(names) != 1 || names[0] != ".git" {
+				t.Errorf("checkout holds %v, want only .git", names)
+			}
+			if out := run(t, dir, "grep", "-n", "-w", "Helper", g.Head, "--", "."); !strings.Contains(out, "b.go:3:") {
+				t.Errorf("git grep at head: %s", out)
+			}
+			if c.there {
+				if out := run(t, dir, "ls-tree", "-r", "--name-only", g.Base); out != "a.go\nold.bin" {
+					t.Errorf("files at the base: %q", out)
+				}
+				if size := run(t, dir, "cat-file", "-s", g.Base+":old.bin"); size != "2097152" {
+					t.Errorf("old.bin at the base: %s bytes", size)
+				}
+				return
+			}
+			if _, err := os.Stat(filepath.Join(dir, ".git", "base")); !os.IsNotExist(err) {
+				t.Errorf("the base's objects are left behind: %v", err)
+			}
+		})
 	}
 }
 
@@ -289,7 +346,7 @@ func TestKubernetesCheckoutInitContainer(t *testing.T) {
 		t.Errorf("max KiB = %d, want half of /tmp", got)
 	}
 	env := map[string]string{"OPENAI_API_KEY": "sk", "HTTPS_PROXY": "http://proxy:3128"}
-	for key, v := range checkoutEnv(&Checkout{URL: "https://github.com/o/r.git", Refs: []string{"refs/pull/7/head"}, Password: "t"}, checkoutDir, k.checkoutMaxKB()) {
+	for key, v := range checkoutEnv(&Checkout{URL: "https://github.com/o/r.git", Refs: []string{"refs/pull/7/head"}, Base: strings.Repeat("a", 40), Password: "t"}, checkoutDir, k.checkoutMaxKB()) {
 		env[key] = v
 	}
 	job := k.jobSpec("crb-x", "ns", nil, []string{"review"}, context.Background())
@@ -312,7 +369,7 @@ func TestKubernetesCheckoutInitContainer(t *testing.T) {
 	if names["OPENAI_API_KEY"] != nil {
 		t.Error("model keys must not reach the init container")
 	}
-	for _, n := range []string{"CODEREVIEW_CHECKOUT_AUTH", "CODEREVIEW_CHECKOUT_URL", "HTTPS_PROXY"} {
+	for _, n := range []string{"CODEREVIEW_CHECKOUT_AUTH", "CODEREVIEW_CHECKOUT_URL", "CODEREVIEW_CHECKOUT_BASE", "HTTPS_PROXY"} {
 		if e := names[n]; e == nil || e.ValueFrom == nil || e.ValueFrom.SecretKeyRef.Name != "crb-x" || e.ValueFrom.SecretKeyRef.Key != n {
 			t.Errorf("%s: %+v", n, e)
 		}
