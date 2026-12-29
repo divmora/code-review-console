@@ -70,6 +70,24 @@ func TestMergedDuringReview(t *testing.T) {
 	}
 }
 
+// TestFilesIncompleteNote: the code host didn't list every changed file
+// (code-review-bot 0.27.2). The note says so, also when files were left out
+// over the limit: that alone would promise that the next review gets to them.
+func TestFilesIncompleteNote(t *testing.T) {
+	exec := &blockingExec{release: make(chan struct{}), res: &executor.Result{Posted: 1, Approval: "not_approved",
+		FilesIncomplete: "GitHub lists at most 3000 changed files", ChangedFiles: 3000, CoveredFiles: 150}}
+	close(exec.release)
+	s, host := endedServer(t, exec, "opened")
+	ref := vcs.Ref{Platform: "gitlab", Host: host, Repo: "g/app", Number: 1}
+	if err := s.enqueueReview(s.gitlabTarget(mustHost(t, s, host), ""), ref, reviewOpts{Auto: true}, false); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(s.queue.Snapshot().Recent) == 1 })
+	if r := lastRecent(s); r.State != Done || r.Note != "not all changed files reviewed: GitHub lists at most 3000 changed files" {
+		t.Errorf("incomplete list of files: %+v", r)
+	}
+}
+
 // TestOldCLIApproveOnMergedMR: an older CLI tries to approve a merge request
 // merged during the review and GitLab answers 401. The console looks at the
 // merge request before calling it a failure (issue #218).

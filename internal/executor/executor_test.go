@@ -162,6 +162,18 @@ func TestParseOutputCoverage(t *testing.T) {
 	}
 }
 
+// code-review-bot 0.27.2 says when the code host didn't list every file.
+func TestParseOutputFilesIncomplete(t *testing.T) {
+	for out, want := range map[string]string{
+		`{"reviewed":["a"],"files_incomplete":"GitHub lists at most 3000 changed files","coverage":{"files":3000,"reviewed":1,"incomplete":true}}`: "GitHub lists at most 3000 changed files",
+		`{"reviewed":["a"],"coverage":{"files":1,"reviewed":1}}`:                                                                                   "",
+	} {
+		if res, err := ParseOutput("review", []byte(out)); err != nil || res.FilesIncomplete != want {
+			t.Errorf("%s: %+v, %v", out, res, err)
+		}
+	}
+}
+
 func TestParseOutputSkippedFilesList(t *testing.T) {
 	out := `{"too_large":true,"posted":0,"skipped":[{"path":"a.php","reason":"deleted"}],"reviewed":[],"model":"m"}`
 	res, err := ParseOutput("review", []byte(out))

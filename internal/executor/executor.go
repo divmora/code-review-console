@@ -71,7 +71,11 @@ type Result struct {
 	// reviewed so far, when files over max_files were left for the next review
 	// (code-review-bot 0.26.0; else both 0).
 	ChangedFiles, CoveredFiles int
-	Answer                     string // for ask
+	// FilesIncomplete says why the code host's list of changed files was cut
+	// short: some files weren't reviewed, and the CLI doesn't approve
+	// (code-review-bot 0.27.2; "" when every file is known).
+	FilesIncomplete string
+	Answer          string // for ask
 	// Scores are the review's scores (nil when the CLI gave none).
 	Scores *Scores
 	// Approval is what the CLI did with the bot's approval (approved,
@@ -308,14 +312,15 @@ func ParseOutput(kind string, stdout []byte) (*Result, error) {
 			Reviewed  int `json:"reviewed"`
 			OverLimit int `json:"over_limit"`
 		} `json:"coverage"`
-		Scores    *Scores `json:"scores"`
-		Approval  string  `json:"approval"`
-		ApprovalR string  `json:"approval_reason"`
-		Stale     bool    `json:"stale"`
-		CurHead   string  `json:"current_head_sha"`
-		MergedDR  bool    `json:"merged_during_review"`
-		ClosedDR  bool    `json:"closed_during_review"`
-		Usage     struct {
+		FilesIncomplete string  `json:"files_incomplete"`
+		Scores          *Scores `json:"scores"`
+		Approval        string  `json:"approval"`
+		ApprovalR       string  `json:"approval_reason"`
+		Stale           bool    `json:"stale"`
+		CurHead         string  `json:"current_head_sha"`
+		MergedDR        bool    `json:"merged_during_review"`
+		ClosedDR        bool    `json:"closed_during_review"`
+		Usage           struct {
 			InputTokens  int `json:"InputTokens"`
 			OutputTokens int `json:"OutputTokens"`
 		} `json:"usage"`
@@ -348,6 +353,7 @@ func ParseOutput(kind string, stdout []byte) (*Result, error) {
 	res.Posted, res.Rejected, res.Files, res.Model = v.Posted, v.Rejected, len(v.Reviewed), v.Model
 	res.TokensIn, res.TokensOut = v.Usage.InputTokens, v.Usage.OutputTokens
 	res.Partial, res.TooLarge = len(v.Errors) > 0, v.TooLarge
+	res.FilesIncomplete = v.FilesIncomplete
 	if v.Coverage.OverLimit > 0 {
 		res.ChangedFiles, res.CoveredFiles = v.Coverage.Files, v.Coverage.Reviewed
 	}

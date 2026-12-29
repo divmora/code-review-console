@@ -36,7 +36,14 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
-- **v0.27.1, which the console image bundles,** reads `.codereview.yaml` and the guideline files from the target
+- **v0.27.3, which the console image bundles,** does a full review after a force-push or rebase on GitHub, where an
+  incremental one could miss files. It also recognises a major library upgrade when the old and new version are in
+  different files (a deleted `bower_components/` copy and a new `package.json` entry); a review's details name the file
+  the old version was in. No new settings.
+- **v0.27.2** notices when the code host lists only a part of a very large merge request's files. On GitLab it finds the
+  missing files itself. While any are still missing it doesn't approve, whatever the path filters say, and the review's
+  note and details say that the list is incomplete. GitHub lists at most 3000 files. No new settings.
+- **v0.27.1** reads `.codereview.yaml` and the guideline files from the target
   branch's current head, so a change merged there applies to merge requests that are already open, from their next
   review. Before, they kept the settings of the commit they started from. A review's details name the commit. No new
   settings.
@@ -386,7 +393,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.27.1 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.27.3 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }
