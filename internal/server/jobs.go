@@ -301,13 +301,21 @@ type reviewOpts struct {
 // cross-file context, with the job's own code host token; nil when
 // cross-file context is turned off or there is nothing to fetch. GitHub and
 // GitLab keep a ref for every PR head (forks included); Bitbucket fetches
-// the source branch, so a PR from a fork has no checkout.
+// the source branch, so a PR from a fork has no checkout. The base commit is
+// the one the CLI reads from the same API; without it only the head is
+// fetched.
 func (s *Server) checkout(ctx context.Context, tgt target, ref vcs.Ref, secrets map[string]string) *executor.Checkout {
 	if cf := s.tuning.Get(ctx).Engine.CrossFile; cf != nil && cf.Enabled != nil && !*cf.Enabled {
 		return nil
 	}
 	h := tgt.host
 	c := &executor.Checkout{URL: "https://" + ref.Host + "/" + ref.Repo + ".git"}
+	pr, err := tgt.client.GetPR(ctx, ref)
+	if err != nil {
+		s.logger.Warn("could not read the pull request; its base commit is not fetched", "pr", ref.String(), "error", err)
+		pr = &vcs.PR{}
+	}
+	c.Base = pr.BaseSHA
 	switch h.Platform {
 	case hosts.GitHub:
 		c.Refs = []string{fmt.Sprintf("refs/pull/%d/head", ref.Number)}
@@ -320,8 +328,7 @@ func (s *Server) checkout(ctx context.Context, tgt target, ref vcs.Ref, secrets 
 		c.Refs = []string{fmt.Sprintf("refs/merge-requests/%d/head", ref.Number)}
 		c.Username, c.Password, c.Insecure = "oauth2", secrets["GITLAB_TOKEN"], h.SkipTLSVerify
 	case hosts.Bitbucket:
-		pr, err := tgt.client.GetPR(ctx, ref)
-		if err != nil || pr.HeadBranch == "" {
+		if pr.HeadBranch == "" {
 			return nil
 		}
 		c.Refs = []string{"refs/heads/" + pr.HeadBranch}
