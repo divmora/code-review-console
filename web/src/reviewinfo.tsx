@@ -9,8 +9,12 @@ import { fmtNum } from "./format";
 // rule that left a label out (labels.skipped). 0.26.0 adds coverage (a merge
 // request over the file limit is reviewed in parts) and, to upgrades, the
 // calls a major library upgrade may break (changed_used). 0.27.1 names the
-// commit .codereview.yaml was read from (config_source). Older results have
-// none of it, and the sections are left out.
+// commit .codereview.yaml was read from (config_source). 0.27.2 says when the
+// code host didn't list every changed file (files_incomplete,
+// coverage.incomplete). 0.27.3 names the file a library's old version was in
+// when it isn't the one that makes the upgrade (upgrades.from_path), and the
+// old version can be "unknown". Older results have none of it, and the
+// sections are left out.
 
 type ScoreBasis = {
   name: string; score: number; findings?: Record<string, number>;
@@ -97,23 +101,37 @@ export function LabelReasons({ r }: { r: any }) {
   );
 }
 
-type Coverage = { files: number; reviewed: number; over_limit?: number };
+type Coverage = { files: number; reviewed: number; over_limit?: number; incomplete?: boolean };
 
-// PartlyReviewed says that files over the limit were left for the next review.
+// PartlyReviewed says that files were left out of the review: over the limit
+// (left for the next one), or missing from the code host's list.
 export function PartlyReviewed({ r }: { r: any }) {
   const c: Coverage | undefined = r?.coverage;
-  if (!c?.over_limit) return null;
+  const missing: string = r?.files_incomplete ?? "";
+  if (!c?.over_limit && !missing) return null;
   return (
-    <div className="rounded-md border border-warning/60 p-3 text-muted-foreground">
-      <div className="mb-1 font-medium text-foreground">{fmtNum(c.reviewed)} of {fmtNum(c.files)} changed files reviewed so far</div>
-      This merge request has more files than one review takes, so the riskiest went first. {fmtNum(c.over_limit)}{" "}
-      {c.over_limit === 1 ? "file is" : "files are"} not reviewed yet, and the bot won't approve until all are.
+    <div className="grid gap-1 rounded-md border border-warning/60 p-3 text-muted-foreground">
+      <div className="font-medium text-foreground">
+        {c ? `${fmtNum(c.reviewed)} of ${missing ? "at least " : ""}${fmtNum(c.files)} changed files reviewed so far` : "Not all changed files reviewed"}
+      </div>
+      {missing && (
+        <p className="break-words">
+          The list of changed files is incomplete: {missing}. The missing files weren't reviewed, and the bot won't
+          approve while any are missing, whatever the path filters exclude. Splitting the merge request up helps.
+        </p>
+      )}
+      {!!c?.over_limit && (
+        <p>
+          This merge request has more files than one review takes, so the riskiest went first. {fmtNum(c.over_limit)}{" "}
+          {c.over_limit === 1 ? "file is" : "files are"} not reviewed yet, and the bot won't approve until all are.
+        </p>
+      )}
     </div>
   );
 }
 
 type UsedAPI = { name: string; total: number; uses?: string[] };
-type Upgrade = { library: string; from: string; to: string; still_used?: UsedAPI[]; changed_used?: UsedAPI[]; note?: string };
+type Upgrade = { library: string; from: string; from_path?: string; to: string; still_used?: UsedAPI[]; changed_used?: UsedAPI[]; note?: string };
 
 // Upgrades lists the major library upgrades and the code they may break.
 function Upgrades({ list }: { list: Upgrade[] }) {
@@ -122,7 +140,8 @@ function Upgrades({ list }: { list: Upgrade[] }) {
     <ul className="grid gap-1">
       {list.map((u) => (
         <li key={u.library} className="break-words">
-          Major upgrade: <span className="text-foreground">{u.library}</span> {u.from} → {u.to}
+          Major upgrade: <span className="text-foreground">{u.library}</span> {u.from === "unknown" ? "unknown version" : u.from}
+          {u.from_path ? " (in " + u.from_path + ")" : ""} → {u.to}
           {u.still_used?.length ? "; may have removed " + uses(u.still_used) : ""}
           {u.changed_used?.length ? "; may break " + uses(u.changed_used) : ""}
           {!u.still_used?.length && !u.changed_used?.length && !u.note ? "; nothing found that it breaks" : ""}
