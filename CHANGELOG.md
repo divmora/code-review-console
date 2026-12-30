@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.30.0](https://github.com/divmora/code-review-console/compare/v0.29.0...v0.30.0) (2026-12-30)
+
+
+### Features
+
+* **admin:** set merge request titles per rule and repository ([#267](https://github.com/divmora/code-review-console/issues/267)) ([7fb7c92](https://github.com/divmora/code-review-console/commit/7fb7c92547cf5fdc68b43e2262eb8708742e16df))
+* **executor:** bundle code-review-bot 0.26.0 ([#253](https://github.com/divmora/code-review-console/issues/253)) ([6ba7de4](https://github.com/divmora/code-review-console/commit/6ba7de4c257d760bf61c6b9195021bb90d04e645))
+* **executor:** bundle code-review-bot 0.27.1 ([#255](https://github.com/divmora/code-review-console/issues/255)) ([b9f1162](https://github.com/divmora/code-review-console/commit/b9f116216f608c3a232bb965c7dbbc66ab93db97))
+* **executor:** bundle code-review-bot 0.27.3 ([#257](https://github.com/divmora/code-review-console/issues/257)) ([5464cad](https://github.com/divmora/code-review-console/commit/5464cad8beee19971e654ee1db4554d2d6ee64c9))
+* **executor:** bundle code-review-bot 0.27.4 ([#265](https://github.com/divmora/code-review-console/issues/265)) ([f45326c](https://github.com/divmora/code-review-console/commit/f45326c53775da4f06de4d07666bce615f50aab2))
+* **executor:** bundle code-review-bot 0.28.1 ([#270](https://github.com/divmora/code-review-console/issues/270)) ([d6f7f3c](https://github.com/divmora/code-review-console/commit/d6f7f3c727aad328c1c812e0acde8b9b06e59edd))
+
+
+### Bug Fixes
+
+* **admin:** save the queue and review engine settings again ([#260](https://github.com/divmora/code-review-console/issues/260)) ([5ec6e0c](https://github.com/divmora/code-review-console/commit/5ec6e0c1f8ecb541751ed80494bfbdb4a134eee0)), refs [#259](https://github.com/divmora/code-review-console/issues/259)
+* **executor:** fetch the base commit too, so upgrades whose old copy is deleted are found ([#258](https://github.com/divmora/code-review-console/issues/258)) ([e2b4a29](https://github.com/divmora/code-review-console/commit/e2b4a29915d62ff5be6ca3a5342eedb9fd759ffe)), refs [#256](https://github.com/divmora/code-review-console/issues/256)
+* **executor:** keep a posted review when its pod log can't be read ([#262](https://github.com/divmora/code-review-console/issues/262)) ([fe09447](https://github.com/divmora/code-review-console/commit/fe0944700faeae4703b83cd3a5d893fcb31e528d))
+* **executor:** keep a running review when a job status check fails ([#264](https://github.com/divmora/code-review-console/issues/264)) ([2c6fced](https://github.com/divmora/code-review-console/commit/2c6fcedcfd89153a79210e7eda0e2f7801e4bff6)), refs [#263](https://github.com/divmora/code-review-console/issues/263)
+* **executor:** run a review again when its node goes away ([#269](https://github.com/divmora/code-review-console/issues/269)) ([a477052](https://github.com/divmora/code-review-console/commit/a4770527bcf0314e0a4676229670a209dcc5e912)), refs [#268](https://github.com/divmora/code-review-console/issues/268)
+
 ## [0.29.0](https://github.com/divmora/code-review-console/compare/v0.28.0...v0.29.0) (2026-12-24)
 
 
