@@ -36,7 +36,11 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
-- **v0.28.0, which the console image bundles,** adds the title settings (**Titles** in the review settings, and
+- **v0.28.1, which the console image bundles,** notices when an earlier finding was fixed by a change near its
+  reported lines instead of on them, so it no longer holds back the approval. This takes one or two more model calls in
+  a review that has such findings. It needs the verification pass, and with **The verifier may drop** limited to minor
+  findings it covers only those. A review's details show what each check found. No new settings.
+- **v0.28.0** adds the title settings (**Titles** in the review settings, and
   `title` in the repository defaults).
   The admin panel refuses them while the Executor runs an older release, which would reject the keys.
 - **v0.27.4** no longer asks in a follow-up review whether a file was committed when
@@ -398,7 +402,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.28.0 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.28.1 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }

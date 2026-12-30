@@ -104,6 +104,21 @@ type Finding = {
   verdict?: string; verdict_reason?: string; url?: string; preexisting?: boolean;
 };
 
+// FixCheck is what checking the code changed near an earlier finding, whose
+// own lines are as they were, gave (code-review-bot 0.28.1+).
+type FixCheck = { title: string; path?: string; line?: number; fixed: boolean; verdict?: string; reason?: string };
+
+// fixOutcome says it in the words of the bot's own summary comment.
+function fixOutcome(c: FixCheck): string {
+  if (c.fixed) return "fixed by a change near it";
+  switch (c.verdict) {
+    case "still_there": return "still there after a change near it";
+    case "":
+    case undefined: return "a change near it wasn't checked, the next review tries again";
+  }
+  return "kept, a change near it couldn't be confirmed as the fix";
+}
+
 // ReplyCheck is what checking people's replies to an earlier finding gave
 // (code-review-bot 0.21+).
 type ReplyCheck = { title: string; accepted: boolean; verdict?: string; reason?: string };
@@ -301,6 +316,17 @@ function Detail({ job, onRerun }: { job: Job; onRerun: (full: boolean) => void }
               {(v.removed as any[]).map((x: any, i: number) => (
                 <p key={"r" + i} className="text-xs text-muted-foreground">
                   Removed: <span className="text-foreground">{x.title}</span> — {x.reason}
+                </p>
+              ))}
+            </div>
+          )}
+          {(r.fix_checks || []).length > 0 && (
+            <div className="grid gap-1.5">
+              {(r.fix_checks as FixCheck[]).map((x, i) => (
+                <p key={"f" + i} className="text-xs break-words text-muted-foreground">
+                  Earlier finding <span className="text-foreground">{x.title}</span>
+                  {x.path ? ` (${x.path}${x.line ? ":" + x.line : ""})` : ""}: {fixOutcome(x)}
+                  {x.reason ? " — " + x.reason : ""}
                 </p>
               ))}
             </div>
