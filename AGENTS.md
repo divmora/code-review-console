@@ -69,6 +69,9 @@ Changing this contract means changing the bot's CLI too; keep them in step.
   until the last try. Never mark an error transient once the review pod may have run. One exception
   (issue #214): jobs that run in-process and are safe to repeat (`remember`, finding outcomes) wrap
   Run in `renewSafe`, which retries a 401 met while their GitLab token was renewed.
+- **A lost result is not a failed review** (issue #261): when the CLI exited 0 but its pod's log can't be
+  read, the executor returns `executor.LostResultError` (never a `TransientError`), and the review job
+  checks the bot's summary (`Server.reviewedHead`) before it records or posts a failure.
 - **Allowlist fails closed**: unknown repos are recorded as `inherit`; with no matching rule they
   are not reviewed, and store errors (repos or rules) mean "not reviewed". Precedence lives in
   `store.Resolve` only: repository mode, then the most specific rule, then the default.

@@ -482,6 +482,16 @@ func (e *RunError) Error() string {
 	return fmt.Sprintf("codereview exited with code %d", e.ExitCode)
 }
 
+// LostResultError is a job whose CLI exited 0 but whose result could not be
+// read: its pod's log is out of reach. The review may well be posted, so the
+// caller looks at the pull request before calling it a failure (issue #261).
+type LostResultError struct{ Err error }
+
+func (e *LostResultError) Error() string {
+	return "the job succeeded, but its result could not be read: " + e.Err.Error()
+}
+func (e *LostResultError) Unwrap() error { return e.Err }
+
 // passthrough are environment variables forwarded from the console's own
 // environment to every job when set: provider keys and cloud credentials.
 var passthrough = []string{
