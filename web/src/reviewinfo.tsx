@@ -14,7 +14,8 @@ import { fmtNum } from "./format";
 // coverage.incomplete). 0.27.3 names the file a library's old version was in
 // when it isn't the one that makes the upgrade (upgrades.from_path), and the
 // old version can be "unknown". 0.28.0 says when the bot changed the merge
-// request's title (title_change). Older results have none of it, and the
+// request's title (title_change). 0.28.1 adds fix_checks (shown in
+// pages/Reviews.tsx, like reply_checks). Older results have none of it, and the
 // sections are left out.
 
 type ScoreBasis = {
