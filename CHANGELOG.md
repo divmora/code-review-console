@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.31.0](https://github.com/divmora/code-review-console/compare/v0.30.0...v0.31.0) (2026-12-30)
+
+
+### Features
+
+* **admin:** record why a learning is disabled and flag outdated ones ([#274](https://github.com/divmora/code-review-console/issues/274)) ([ee36023](https://github.com/divmora/code-review-console/commit/ee36023c71660349d2b1ed085ae2934a83525234))
+
+
+### Bug Fixes
+
+* **admin:** show the status of each learning ([#271](https://github.com/divmora/code-review-console/issues/271)) ([ecf01ad](https://github.com/divmora/code-review-console/commit/ecf01ad0ce33360924648268302ad14a42ff29ae))
+
 ## [0.30.0](https://github.com/divmora/code-review-console/compare/v0.29.0...v0.30.0) (2026-12-30)
 
 
