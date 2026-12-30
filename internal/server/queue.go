@@ -88,8 +88,8 @@ type Record struct {
 	// lastWait is the reason of the last transient error.
 	lastWait string
 	Error    string `json:"error,omitempty"`
-	// Retries counts the tries that could not start the job for a
-	// transient reason (issue #189); Waiting says why a pending job waits
+	// Retries counts the tries that could not run the job for a
+	// transient reason (issues #189, #268); Waiting says why a pending job waits
 	// to try again ("namespace quota full, try 2 of 9").
 	Retries int    `json:"retries,omitempty"`
 	Waiting string `json:"waiting,omitempty"`
@@ -161,9 +161,10 @@ type pending struct {
 	retry bool
 }
 
-// Retries of jobs that could not start for a transient reason, such as a
-// full namespace quota (issue #189): up to retryLimit more tries, waiting
-// retryBase, then twice as long each time up to retryMax (with jitter).
+// Retries of jobs that could not run for a transient reason, such as a
+// full namespace quota (issue #189) or a lost node (issue #268): up to
+// retryLimit more tries, waiting retryBase, then twice as long each time up
+// to retryMax (with jitter).
 // With the defaults a job gives up after about half an hour.
 const (
 	defaultRetryLimit = 8
@@ -602,7 +603,7 @@ func (q *Queue) runKey(key string) {
 	}
 }
 
-// retry puts a job that could not start for a transient reason back to
+// retry puts a job that could not run for a transient reason back to
 // wait (issue #189). A job of the same key that arrived meanwhile takes
 // its place, with the tries already made.
 func (q *Queue) retry(key string, j *Job, rec *Record, err error, try tryInfo) {
@@ -647,7 +648,7 @@ func (q *Queue) retry(key string, j *Job, rec *Record, err error, try tryInfo) {
 	if q.OnRetry != nil {
 		q.OnRetry(waited)
 	}
-	q.logger.Warn("job could not start; trying again later", "job", j.Label, "reason", te.Reason,
+	q.logger.Warn("job could not run to its end; trying again later", "job", j.Label, "reason", te.Reason,
 		"try", j.retries, "limit", try.limit+1, "wait", wait.Round(time.Second), "error", err)
 }
 

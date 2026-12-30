@@ -10,11 +10,12 @@ import (
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 )
 
-// TransientError is a job that could not start for a reason that usually
-// goes away by itself: a full namespace quota, a busy or unavailable
-// Kubernetes API server, an image that can't be pulled right now. The
-// review CLI never ran, so nothing was posted, and the queue runs the job
-// again later (issue #189).
+// TransientError is a job that could not run for a reason that usually
+// goes away by itself, so the queue runs it again later. Either the review
+// CLI never started (issue #189): a full namespace quota, a busy or
+// unavailable Kubernetes API server, an image that can't be pulled right
+// now. Or its pod was stopped from outside (issue #268): the node was shut
+// down, or the pod evicted.
 type TransientError struct {
 	// Reason is short, for the queue: "namespace quota full".
 	Reason string
@@ -39,6 +40,9 @@ const (
 	ReasonAPIBusy   = "Kubernetes API busy"
 	ReasonAPIDown   = "Kubernetes API unavailable"
 	ReasonImagePull = "image pull failing"
+	// The pod was stopped from outside while it ran (disrupted.go).
+	ReasonNodeGone   = "node shut down"
+	ReasonPodEvicted = "pod evicted"
 )
 
 // kubeTransient marks err, from a create call to the Kubernetes API made

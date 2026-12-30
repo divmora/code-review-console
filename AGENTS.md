@@ -62,11 +62,13 @@ Changing this contract means changing the bot's CLI too; keep them in step.
   is stopped only when a push names a newer head than the automatic review it runs for (issue #188:
   `Job.Supersedes`, recorded as skipped); reviews asked for by command or from the admin panel, and
   `Queue.Cancel`, never stop a running one.
-- **Retry only what never ran** (issue #189): an executor returns `executor.TransientError` only
-  when the CLI never started (Job/Secret create refused by a quota or a 429/5xx API server, a pod
+- **Retry only what never ran or was stopped from outside** (issues #189, #268): an executor returns
+  `executor.TransientError` only when the CLI never started (Job/Secret create refused by a quota or a 429/5xx API server, a pod
   refused by the quota, an image pull that may work later). The queue puts such a job back to wait
   with backoff (`Queue.retry`, saved copy via `WaitQueued`); Run uses `WillRetry` to post nothing
-  until the last try. Never mark an error transient once the review pod may have run. One exception
+  until the last try. Once the review pod may have run, an error is transient only when the pod was
+  stopped from outside (`disrupted.go`: its node went away, or it was evicted), never for the CLI's own
+  failure, a deadline or the pod's own limits; its message names no address. One more exception
   (issue #214): jobs that run in-process and are safe to repeat (`remember`, finding outcomes) wrap
   Run in `renewSafe`, which retries a 401 met while their GitLab token was renewed.
 - **A failed status read doesn't stop a running review** (issue #263): the Kubernetes executor's `wait` asks

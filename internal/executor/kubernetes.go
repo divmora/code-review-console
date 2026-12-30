@@ -299,7 +299,7 @@ func (k *Kubernetes) Run(ctx context.Context, t Task) (*Result, error) {
 			"secret", sec.Name, "namespace", ns, "error", err)
 	}
 
-	succeeded, err := k.wait(ctx, name)
+	succeeded, timedOut, err := k.wait(ctx, name)
 	if err != nil {
 		bg := metav1.DeletePropagationBackground
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
@@ -307,7 +307,11 @@ func (k *Kubernetes) Run(ctx context.Context, t Task) (*Result, error) {
 		cancel()
 		return nil, err
 	}
-	logs, exitCode, err := k.podOutput(ctx, name)
+	output := k.podOutput
+	if !succeeded && !timedOut {
+		output = k.failedOutput
+	}
+	logs, exitCode, err := output(ctx, name)
 	if err != nil {
 		if succeeded {
 			return nil, &LostResultError{Err: err}
@@ -512,11 +516,11 @@ func addCheckout(job *batchv1.Job, env map[string]string) {
 // sooner.
 const maxStatusOutage = 5 * time.Minute
 
-// wait polls until the job finishes. It returns whether it succeeded. A
-// status read that fails doesn't stop the job, whose pod runs on without the
-// API server: wait asks again until reads have failed for maxOutage (issue
-// #263).
-func (k *Kubernetes) wait(ctx context.Context, name string) (bool, error) {
+// wait polls until the job finishes. It returns whether it succeeded, and
+// for a failed job whether its deadline ended it. A status read that fails
+// doesn't stop the job, whose pod runs on without the API server: wait asks
+// again until reads have failed for maxOutage (issue #263).
+func (k *Kubernetes) wait(ctx context.Context, name string) (succeeded, timedOut bool, err error) {
 	jobs := k.cs.BatchV1().Jobs(k.cfg.Namespace)
 	tick := time.NewTicker(k.poll)
 	defer tick.Stop()
@@ -525,23 +529,23 @@ func (k *Kubernetes) wait(ctx context.Context, name string) (bool, error) {
 		j, err := jobs.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			if ctx.Err() != nil {
-				return false, ctx.Err()
+				return false, false, ctx.Err()
 			}
 			// Unlike in mayPass, a 401 can pass: the same credentials
 			// created this job.
 			if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
-				return false, fmt.Errorf("get job: %w", err)
+				return false, false, fmt.Errorf("get job: %w", err)
 			}
 			if failing.IsZero() {
 				failing = time.Now()
 				slog.Warn("kubernetes executor: could not read a running job's status; the job runs on, trying again",
 					"job", name, "for", k.maxOutage, "error", err)
 			} else if time.Since(failing) >= k.maxOutage {
-				return false, fmt.Errorf("get job: no answer for %s: %w", k.maxOutage, err)
+				return false, false, fmt.Errorf("get job: no answer for %s: %w", k.maxOutage, err)
 			}
 			select {
 			case <-ctx.Done():
-				return false, ctx.Err()
+				return false, false, ctx.Err()
 			case <-tick.C:
 			}
 			continue
@@ -552,22 +556,22 @@ func (k *Kubernetes) wait(ctx context.Context, name string) (bool, error) {
 			failing = time.Time{}
 		}
 		if j.Status.Succeeded > 0 {
-			return true, nil
+			return true, false, nil
 		}
 		if j.Status.Failed > 0 {
-			return false, nil
+			return false, deadlineExceeded(j), nil
 		}
 		for _, c := range j.Status.Conditions {
 			if c.Type == batchv1.JobFailed && c.Status == corev1.ConditionTrue {
-				return false, nil
+				return false, deadlineExceeded(j), nil
 			}
 		}
 		if err := k.checkPodStuck(ctx, name); err != nil {
-			return false, err
+			return false, false, err
 		}
 		select {
 		case <-ctx.Done():
-			return false, ctx.Err()
+			return false, false, ctx.Err()
 		case <-tick.C:
 		}
 	}
