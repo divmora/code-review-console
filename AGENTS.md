@@ -91,6 +91,10 @@ Changing this contract means changing the bot's CLI too; keep them in step.
   to jobs; names holding the console's own secrets (CODEREVIEW_CONSOLE_*, host tokens) are refused.
 - Learnings are stored and scoped by the console; the CLI only uses them (CODEREVIEW_OVERRIDES)
   and extracts them (`codereview learn`). The console never calls a model itself.
+- **"May be outdated" only points at a learning** (issue #273): `internal/learnings` works the flags out from stored facts
+  when the page is read. `updated_at` / `updated_by` are an admin's last look, so nothing else may write them: background
+  checks (`learncheck.go`) set only the fact columns. The one exception disables a `pr_only` learning when its merge
+  request is merged.
 - Host secrets are encrypted before the store sees them; APIs and audit entries expose only
   whether a secret is set. A delivery on `/webhooks/<platform>/<uuid>` (a webhook endpoint added in
   the admin panel) is routed by the URL and verified against that endpoint's secrets only (Host.Hook,

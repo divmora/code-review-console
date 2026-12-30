@@ -262,13 +262,17 @@ const (
 // by an admin). Scope is a rule pattern on the host: "" for the whole
 // host, a group or owner, a pattern with *, or a repository path.
 type Learning struct {
-	ID           int64  `json:"id"`
-	Platform     string `json:"platform"`
-	Host         string `json:"host"`
-	Scope        string `json:"scope"`
-	Text         string `json:"text"`
-	Path         string `json:"path"`
-	Status       string `json:"status"`
+	ID       int64  `json:"id"`
+	Platform string `json:"platform"`
+	Host     string `json:"host"`
+	Scope    string `json:"scope"`
+	Text     string `json:"text"`
+	Path     string `json:"path"`
+	Status   string `json:"status"`
+	// Reason and ReasonNote say why a disabled learning is off (issue #273);
+	// empty for the other statuses, and for ones disabled without a reason.
+	Reason       string `json:"reason"`
+	ReasonNote   string `json:"reason_note"`
 	Source       string `json:"source"` // reply, command, manual
 	SourceURL    string `json:"source_url"`
 	SourceAuthor string `json:"source_author"`
@@ -277,10 +281,11 @@ type Learning struct {
 	SourceRole string `json:"source_role"`
 	// SourceRef identifies the comment it came from, so a redelivered
 	// webhook does not create it twice.
-	SourceRef string    `json:"-"`
+	SourceRef string `json:"-"`
+	LearningFacts
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
-	UpdatedBy string    `json:"updated_by"`
+	UpdatedBy string    `json:"updated_by"` // LearningBot, or who saved it last
 }
 
 // AsRule gives the learning's scope the rule matching semantics.
@@ -606,8 +611,21 @@ type Store interface {
 	// ErrDuplicate).
 	ListLearnings(ctx context.Context) ([]Learning, error)
 	CreateLearning(ctx context.Context, l Learning, actor string) (*Learning, error)
+	// UpdateLearning saves an admin's decision. Saving one unchanged records
+	// that they looked at it and kept it ("learning.keep" in the audit log).
 	UpdateLearning(ctx context.Context, l Learning, actor string) (*Learning, error)
 	DeleteLearning(ctx context.Context, id int64, actor string) error
+	// SetLearningSource records the state of the merge request learnings came
+	// from (at: when it was merged or closed). A merge disables the learnings
+	// limited to that merge request; it returns how many.
+	SetLearningSource(ctx context.Context, platform, host, repo string, number int, state string, at time.Time) (int, error)
+	// ClaimLearningChecks returns up to limit learnings in use whose facts were
+	// last checked before the given time, and marks them checked, so each is
+	// checked by one replica.
+	ClaimLearningChecks(ctx context.Context, before time.Time, limit int) ([]Learning, error)
+	// SetLearningPath records whether any file matches a learning's path (a
+	// no-op when the path was changed meanwhile).
+	SetLearningPath(ctx context.Context, id int64, path string, missing bool) error
 
 	// Webhook history.
 	InsertWebhookEvents(ctx context.Context, events []WebhookEvent) error
@@ -1110,6 +1128,9 @@ var migrations = []string{
 	lateMergesSQL,
 	// 31: issues labelled (issue #221).
 	issueLabelsSQL,
+	// 32: why learnings are disabled, and what tells they may be outdated
+	// (issue #273).
+	learningFactsSQL,
 }
 
 // approvalSQL adds jobs.approval and job_metrics.approvals, filled in
@@ -1500,12 +1521,14 @@ func (p *Postgres) DeleteRule(ctx context.Context, id int64, actor string) error
 	return tx.Commit(ctx)
 }
 
-const learningCols = `id, platform, host, scope, text, path, status, source, source_url, source_author, source_role, source_ref, created_at, updated_at, updated_by`
+const learningCols = `id, platform, host, scope, text, path, status, source, source_url, source_author, source_role, source_ref, created_at, updated_at, updated_by,
+	reason, reason_note, pr_only, source_repo, source_number, source_state, source_closed_at, path_missing_at`
 
 func scanLearning(row pgx.Row) (*Learning, error) {
 	var l Learning
 	err := row.Scan(&l.ID, &l.Platform, &l.Host, &l.Scope, &l.Text, &l.Path, &l.Status, &l.Source, &l.SourceURL, &l.SourceAuthor,
-		&l.SourceRole, &l.SourceRef, &l.CreatedAt, &l.UpdatedAt, &l.UpdatedBy)
+		&l.SourceRole, &l.SourceRef, &l.CreatedAt, &l.UpdatedAt, &l.UpdatedBy,
+		&l.Reason, &l.ReasonNote, &l.PROnly, &l.SourceRepo, &l.SourceNumber, &l.SourceState, &l.SourceClosedAt, &l.PathMissingAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -1513,8 +1536,12 @@ func scanLearning(row pgx.Row) (*Learning, error) {
 }
 
 func learningAudit(l *Learning) map[string]any {
-	return map[string]any{"scope": l.Scope, "text": l.Text, "path": l.Path, "status": l.Status, "source": l.Source, "source_url": l.SourceURL,
-		"source_author": l.SourceAuthor, "source_role": l.SourceRole}
+	m := map[string]any{"scope": l.Scope, "text": l.Text, "path": l.Path, "status": l.Status, "source": l.Source, "source_url": l.SourceURL,
+		"source_author": l.SourceAuthor, "source_role": l.SourceRole, "pr_only": l.PROnly}
+	if l.Status == LearningDisabled {
+		m["reason"], m["reason_note"] = l.Reason, l.ReasonNote
+	}
+	return m
 }
 
 func (p *Postgres) ListLearnings(ctx context.Context) ([]Learning, error) {
@@ -1522,6 +1549,10 @@ func (p *Postgres) ListLearnings(ctx context.Context) ([]Learning, error) {
 	if err != nil {
 		return nil, err
 	}
+	return collectLearnings(rows)
+}
+
+func collectLearnings(rows pgx.Rows) ([]Learning, error) {
 	defer rows.Close()
 	out := []Learning{}
 	for rows.Next() {
@@ -1541,11 +1572,13 @@ func (p *Postgres) CreateLearning(ctx context.Context, in Learning, actor string
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 	l, err := scanLearning(tx.QueryRow(ctx, `
-		INSERT INTO learnings (platform, host, scope, text, path, status, source, source_url, source_author, source_ref, updated_by, source_role)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		INSERT INTO learnings (platform, host, scope, text, path, status, source, source_url, source_author, source_ref, updated_by, source_role,
+			pr_only, source_repo, source_number)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, lower($14), $15)
 		ON CONFLICT (source_ref) WHERE source_ref <> '' DO NOTHING
 		RETURNING `+learningCols, strings.ToLower(in.Platform), strings.ToLower(in.Host), in.Scope, in.Text, in.Path, in.Status,
-		in.Source, in.SourceURL, in.SourceAuthor, in.SourceRef, actor, in.SourceRole))
+		in.Source, in.SourceURL, in.SourceAuthor, in.SourceRef, actor, in.SourceRole,
+		in.PROnly, in.SourceRepo, in.SourceNumber))
 	if errors.Is(err, ErrNotFound) {
 		return nil, ErrDuplicate
 	}
@@ -1559,6 +1592,9 @@ func (p *Postgres) CreateLearning(ctx context.Context, in Learning, actor string
 }
 
 func (p *Postgres) UpdateLearning(ctx context.Context, in Learning, actor string) (*Learning, error) {
+	if in.Status != LearningDisabled {
+		in.Reason, in.ReasonNote = "", ""
+	}
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -1569,13 +1605,17 @@ func (p *Postgres) UpdateLearning(ctx context.Context, in Learning, actor string
 		return nil, err
 	}
 	after, err := scanLearning(tx.QueryRow(ctx, `
-		UPDATE learnings SET scope=$2, text=$3, path=$4, status=$5, updated_at=now(), updated_by=$6 WHERE id=$1
-		RETURNING `+learningCols, in.ID, in.Scope, in.Text, in.Path, in.Status, actor))
+		UPDATE learnings SET scope=$2, text=$3, path=$4, status=$5, updated_at=now(), updated_by=$6, reason=$7, reason_note=$8,
+			pr_only=$9 AND source_number > 0,
+			path_missing_at=CASE WHEN path=$4 AND scope=$2 THEN path_missing_at END,
+			facts_checked_at=CASE WHEN path=$4 AND scope=$2 THEN facts_checked_at END
+		WHERE id=$1
+		RETURNING `+learningCols, in.ID, in.Scope, in.Text, in.Path, in.Status, actor, in.Reason, in.ReasonNote, in.PROnly))
 	if err != nil {
 		return nil, err
 	}
 	detail := map[string]any{"before": learningAudit(before), "after": learningAudit(after)}
-	if err := audit(ctx, tx, actor, "learning.update", after.Platform+":"+after.Host+"/"+after.Scope, detail); err != nil {
+	if err := audit(ctx, tx, actor, LearningUpdateAction(before, after), after.Platform+":"+after.Host+"/"+after.Scope, detail); err != nil {
 		return nil, err
 	}
 	return after, tx.Commit(ctx)

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/divmora/code-review-bot/pkg/vcs"
 	"github.com/divmora/code-review-console/internal/hosts"
@@ -148,6 +149,7 @@ func (s *Server) handleBitbucket(w http.ResponseWriter, r *http.Request) {
 	switch event {
 	case "pullrequest:fulfilled", "pullrequest:rejected":
 		s.settleOutcomes(r.Context(), tgt, ref)
+		s.learningSource(r.Context(), ref, closedState(event == "pullrequest:fulfilled"), time.Now())
 		if s.queue.Cancel("review:"+ref.String(), "pull request "+strings.ToLower(pr.State)+" before the review started") {
 			ignored(w, "pull request "+strings.ToLower(pr.State)+"; cancelled its waiting review")
 			return
