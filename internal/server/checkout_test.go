@@ -27,7 +27,7 @@ func TestReviewCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := s.checkout(ctx, tgt, ref, secrets)
+	c, _ := s.checkout(ctx, tgt, ref, secrets)
 	if c == nil || c.URL != "https://github.com/o/r.git" || len(c.Refs) != 1 || c.Refs[0] != "refs/pull/7/head" ||
 		c.Username != "x-access-token" || c.Password != "t" {
 		t.Errorf("github checkout: %+v", c)
@@ -57,14 +57,14 @@ func TestReviewCheckout(t *testing.T) {
 	ref = vcs.Ref{Platform: vcs.GitLab, Host: h.Host, Repo: "g/app", Number: 4}
 	tgt = s2.gitlabTarget(h, ref.Repo)
 	secrets, _ = tgt.secrets(ctx)
-	c = s2.checkout(ctx, tgt, ref, secrets)
+	c, _ = s2.checkout(ctx, tgt, ref, secrets)
 	// The instance URL keeps its scheme and path prefix.
 	if c == nil || c.URL != gl.URL+"/gitlab/g/app.git" || c.Refs[0] != "refs/merge-requests/4/head" || c.Username != "oauth2" || c.Password != "glpat" || c.Base != base {
 		t.Errorf("gitlab checkout: %+v", c)
 	}
 	// Without the base commit the head is still fetched.
 	gone = true
-	if c = s2.checkout(ctx, tgt, ref, secrets); c == nil || c.Refs[0] != "refs/merge-requests/4/head" || c.Base != "" {
+	if c, _ = s2.checkout(ctx, tgt, ref, secrets); c == nil || c.Refs[0] != "refs/merge-requests/4/head" || c.Base != "" {
 		t.Errorf("gitlab checkout without the API: %+v", c)
 	}
 
@@ -76,7 +76,7 @@ func TestReviewCheckout(t *testing.T) {
 	}
 	defer s3.queue.Shutdown(ctx)
 	h = s3.hosts.Enabled(hosts.GitLab)[0]
-	if c := s3.checkout(ctx, s3.gitlabTarget(h, ref.Repo), ref, secrets); c != nil {
+	if c, _ := s3.checkout(ctx, s3.gitlabTarget(h, ref.Repo), ref, secrets); c != nil {
 		t.Errorf("cross_file off: %+v", c)
 	}
 }

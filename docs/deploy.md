@@ -425,6 +425,14 @@ never retried. While it waits, the status dashboard's **Pending** list shows why
 push to the same merge request joins the waiting review. A missing image, an RBAC refusal, a
 LimitRange or an admission webhook's refusal still fail the review at once.
 
+### When a review's result can't be read
+
+The console reads a finished review's result from its pod's log. If the node doesn't answer, it tries
+again for about 45 seconds, as long as the pod exists. If the result still can't be read, the review is
+not run again: when the bot's summary on the merge request covers the reviewed commit, the review is
+recorded as done with the note `posted for <commit>, but its result could not be read`, without its
+findings, scores, tokens and approval. Otherwise it is recorded as failed.
+
 ### Sizing the namespace quota
 
 A ResourceQuota on the jobs' namespace keeps a burst of reviews from taking over the cluster. Size it

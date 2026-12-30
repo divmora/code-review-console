@@ -42,6 +42,9 @@ type Kubernetes struct {
 	affinity    *corev1.Affinity
 	// poll is how often job status is checked.
 	poll time.Duration
+	// logWait is the wait before the second try to read a finished pod's
+	// log; it doubles up to maxLogWait.
+	logWait time.Duration
 	// noEvents is set once listing events is forbidden.
 	noEvents *atomic.Bool
 }
@@ -175,7 +178,7 @@ func CheckKube(cfg config.KubeExecutor) error {
 }
 
 func newKubernetes(cfg config.KubeExecutor, pass []string, cs kubernetes.Interface, poll time.Duration) (*Kubernetes, error) {
-	k := &Kubernetes{cfg: cfg, pass: pass, cs: cs, poll: poll, noEvents: &atomic.Bool{}}
+	k := &Kubernetes{cfg: cfg, pass: pass, cs: cs, poll: poll, logWait: poll, noEvents: &atomic.Bool{}}
 	if len(cfg.Tolerations) > 0 {
 		if err := strictJSON(cfg.Tolerations, &k.tolerations); err != nil {
 			return nil, fmt.Errorf("executor.kubernetes.tolerations: %w", err)
@@ -304,9 +307,17 @@ func (k *Kubernetes) Run(ctx context.Context, t Task) (*Result, error) {
 	}
 	logs, exitCode, err := k.podOutput(ctx, name)
 	if err != nil {
+		if succeeded {
+			return nil, &LostResultError{Err: err}
+		}
 		return nil, err
 	}
 	stdout, stderr := splitMarker(logs, marker)
+	if succeeded && t.Kind == "review" && stdout == "" {
+		// The kubelet can answer with a message instead of the log ("unable
+		// to retrieve container logs for ..."), or the log was rotated away.
+		return nil, &LostResultError{Err: errors.New("the pod's log holds no result: " + lastErrorLine(tail(stderr, 500)))}
+	}
 	if !succeeded {
 		return nil, &RunError{ExitCode: exitCode, Message: lastErrorLine(stderr), Logs: tail(stderr, 16<<10)}
 	}
@@ -588,17 +599,46 @@ func (k *Kubernetes) checkCreateFailed(ctx context.Context, name string) error {
 	return nil
 }
 
+// How often a finished pod's log is asked for, and the longest wait between
+// two tries: about 45 seconds in all, enough for a kubelet restart.
+const (
+	logTries   = 6
+	maxLogWait = 15 * time.Second
+)
+
+// podOutput reads the finished job's log. A read that fails is tried again
+// while the pod exists: the kubelet can be out of reach for a moment
+// (issue #261). Reading is safe to repeat; the CLI doesn't run again.
 func (k *Kubernetes) podOutput(ctx context.Context, name string) (string, int, error) {
+	wait := k.logWait
+	for try := 1; ; try++ {
+		logs, exit, retry, err := k.readPod(ctx, name)
+		if err == nil || !retry || try == logTries || ctx.Err() != nil {
+			return logs, exit, err
+		}
+		slog.Warn("kubernetes executor: could not read the finished job's output; trying again",
+			"job", name, "try", try, "of", logTries, "wait", wait, "error", err)
+		select {
+		case <-ctx.Done():
+			return "", exit, err
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, maxLogWait)
+	}
+}
+
+// readPod is one try of podOutput; retry says whether another may work.
+func (k *Kubernetes) readPod(ctx context.Context, name string) (logs string, exit int, retry bool, err error) {
 	pods := k.cs.CoreV1().Pods(k.cfg.Namespace)
 	list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: "codereview/job=" + name})
 	if err != nil {
-		return "", -1, fmt.Errorf("list job pods: %w", err)
+		return "", -1, mayPass(err), fmt.Errorf("list job pods: %w", err)
 	}
 	if len(list.Items) == 0 {
-		return "", -1, errors.New("job finished without a pod (check the namespace's quotas and events)")
+		return "", -1, false, errors.New("job finished without a pod (check the namespace's quotas and events)")
 	}
 	pod := list.Items[0]
-	exit := -1
+	exit = -1
 	for _, cs := range pod.Status.ContainerStatuses {
 		if cs.State.Terminated != nil {
 			exit = int(cs.State.Terminated.ExitCode)
@@ -607,14 +647,20 @@ func (k *Kubernetes) podOutput(ctx context.Context, name string) (string, int, e
 	limit := int64(32 << 20)
 	stream, err := pods.GetLogs(pod.Name, &corev1.PodLogOptions{Container: "codereview", LimitBytes: &limit}).Stream(ctx)
 	if err != nil {
-		return "", exit, fmt.Errorf("read job logs: %w", err)
+		return "", exit, mayPass(err), fmt.Errorf("read job logs: %w", err)
 	}
 	defer func() { _ = stream.Close() }()
 	b, err := io.ReadAll(stream)
 	if err != nil {
-		return "", exit, fmt.Errorf("read job logs: %w", err)
+		return "", exit, mayPass(err), fmt.Errorf("read job logs: %w", err)
 	}
-	return string(b), exit, nil
+	return string(b), exit, false, nil
+}
+
+// mayPass tells whether a failed read can work later: not when the pod is
+// gone or the Role doesn't allow it.
+func mayPass(err error) bool {
+	return !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) && !apierrors.IsUnauthorized(err)
 }
 
 // splitMarker extracts the result the CLI printed between "<marker>" and

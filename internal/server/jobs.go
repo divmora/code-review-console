@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -303,10 +304,11 @@ type reviewOpts struct {
 // GitLab keep a ref for every PR head (forks included); Bitbucket fetches
 // the source branch, so a PR from a fork has no checkout. The base commit is
 // the one the CLI reads from the same API; without it only the head is
-// fetched.
-func (s *Server) checkout(ctx context.Context, tgt target, ref vcs.Ref, secrets map[string]string) *executor.Checkout {
+// fetched. The second result is the PR's head commit as read here ("" when it
+// wasn't).
+func (s *Server) checkout(ctx context.Context, tgt target, ref vcs.Ref, secrets map[string]string) (*executor.Checkout, string) {
 	if cf := s.tuning.Get(ctx).Engine.CrossFile; cf != nil && cf.Enabled != nil && !*cf.Enabled {
-		return nil
+		return nil, ""
 	}
 	h := tgt.host
 	c := &executor.Checkout{URL: "https://" + ref.Host + "/" + ref.Repo + ".git"}
@@ -329,7 +331,7 @@ func (s *Server) checkout(ctx context.Context, tgt target, ref vcs.Ref, secrets 
 		c.Username, c.Password, c.Insecure = "oauth2", secrets["GITLAB_TOKEN"], h.SkipTLSVerify
 	case hosts.Bitbucket:
 		if pr.HeadBranch == "" {
-			return nil
+			return nil, pr.HeadSHA
 		}
 		c.Refs = []string{"refs/heads/" + pr.HeadBranch}
 		if tok := secrets["BITBUCKET_TOKEN"]; tok != "" {
@@ -338,12 +340,36 @@ func (s *Server) checkout(ctx context.Context, tgt target, ref vcs.Ref, secrets 
 			c.Username, c.Password = "x-bitbucket-api-token-auth", secrets["BITBUCKET_API_TOKEN"]
 		}
 	default:
-		return nil
+		return nil, pr.HeadSHA
 	}
 	if c.Validate() != nil {
-		return nil
+		return nil, pr.HeadSHA
 	}
-	return c
+	return c, pr.HeadSHA
+}
+
+// reviewedHead looks for a review whose result was lost (issue #261) on the
+// pull request: it returns the commit the bot's summary covers when that is
+// one of heads or the current head, else "". The CLI writes the summary after
+// its comments, so they are posted too.
+func (s *Server) reviewedHead(ctx context.Context, tgt target, ref vcs.Ref, heads ...string) string {
+	// The job may have used up its time; the look is short.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	pr, err := tgt.client.GetPR(ctx, ref)
+	if err != nil {
+		s.logger.Warn("could not check whether the review was posted", "pr", ref.String(), "error", err)
+		return ""
+	}
+	st, err := tgt.client.BotState(ctx, pr)
+	if err != nil {
+		s.logger.Warn("could not check whether the review was posted", "pr", ref.String(), "error", err)
+		return ""
+	}
+	if st == nil || st.ReviewedSHA == "" || !slices.Contains(append(heads, pr.HeadSHA), st.ReviewedSHA) {
+		return ""
+	}
+	return st.ReviewedSHA
 }
 
 // shortSHA is a commit's first 7 characters.
@@ -488,7 +514,8 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 			return err
 		}
 		t.Full, t.Auto, t.Commands = cur.Full, cur.Auto, true
-		t.Checkout = s.checkout(ctx, tgt, ref, t.Env)
+		var head string
+		t.Checkout, head = s.checkout(ctx, tgt, ref, t.Env)
 		// Posting options are resolved when the job runs, so a change in
 		// the admin panel applies to reviews still waiting.
 		acc := s.access(ctx, ref)
@@ -502,6 +529,12 @@ func (s *Server) enqueueReviewWith(tgt target, ref vcs.Ref, opts reviewOpts, del
 			rep.Skipped, rep.Note = true, sup.Reason
 			s.logger.Info("review stopped: a newer commit was pushed", "pr", ref.String(), "head", sup.By)
 			return nil
+		}
+		var lost *executor.LostResultError
+		if errors.As(err, &lost) {
+			if sha := s.reviewedHead(ctx, tgt, ref, cur.Head, head); sha != "" {
+				res, err = &executor.Result{Unreadable: "posted for " + shortSHA(sha) + ", but its result could not be read (" + truncate(lost.Err.Error(), 300) + ")"}, nil
+			}
 		}
 		if err != nil {
 			var re *executor.RunError
