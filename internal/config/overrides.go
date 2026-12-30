@@ -42,6 +42,12 @@ type Overrides struct {
 	// decides it: ForCLI leaves it out, since the CLI rejects keys it
 	// doesn't know. Needs code-review-bot 0.15.0 (IssueLabelsCLIVersion).
 	LabelIssues *bool `json:"label_issues,omitempty"`
+	// Title are the title settings and AutoTitleInstructions how to write
+	// one (nil and "": the repository's .codereview.yaml). Set fields win
+	// over the lower levels; the instructions replace theirs. Both need
+	// code-review-bot 0.28.0 (TitleCLIVersion).
+	Title                 *Title `json:"title,omitempty"`
+	AutoTitleInstructions string `json:"auto_title_instructions,omitempty"`
 	// Learnings are team decisions attached by the console per job (from
 	// its learnings store); they are not set in the admin UI's repo form.
 	Learnings []Learning `json:"learnings,omitempty"`
@@ -239,6 +245,12 @@ func (o *Overrides) Validate(profiles map[string]bool) error {
 		if err := o.Labels.validate(); err != nil {
 			return err
 		}
+	}
+	if err := o.Title.Validate(); err != nil {
+		return err
+	}
+	if len(o.AutoTitleInstructions) > 4000 {
+		return fmt.Errorf("title instructions are limited to 4000 characters")
 	}
 	return nil
 }

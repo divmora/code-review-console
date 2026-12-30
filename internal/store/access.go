@@ -230,7 +230,8 @@ func Resolve(repo Repo, rules []Rule, b Base) Access {
 
 const maxInstructions = 8000
 
-// Merge applies over on top of base: set fields win; instructions add up.
+// Merge applies over on top of base: set fields win; instructions add up
+// (the title instructions are replaced, as the CLI does).
 func Merge(base, over config.Overrides) config.Overrides {
 	out := base
 	if over.Profile != nil {
@@ -260,6 +261,13 @@ func Merge(base, over config.Overrides) config.Overrides {
 	out.Labels = out.Labels.Merge(over.Labels)
 	if out.Labels.Empty() {
 		out.Labels = nil // an empty block would still reach CLIs that reject the key
+	}
+	out.Title = out.Title.Merge(over.Title)
+	if out.Title.Empty() {
+		out.Title = nil // as for labels
+	}
+	if over.AutoTitleInstructions != "" {
+		out.AutoTitleInstructions = over.AutoTitleInstructions
 	}
 	if over.Instructions != "" {
 		// The CLI accepts 8000 characters; keep the more specific text if

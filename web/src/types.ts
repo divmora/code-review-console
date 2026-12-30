@@ -11,6 +11,16 @@ export type Overrides = {
   diagram?: "off" | "auto" | "always";
   labels?: Labels;
   label_issues?: boolean; // label issues too, with the same labels settings
+  title?: Title;
+  auto_title_instructions?: string; // how to write a title (0.28.0, like title)
+};
+
+// Title are the pull request title settings (issue #266).
+export type Title = {
+  mode?: "off" | "suggest" | "apply";
+  base_branches?: string[];
+  ticket_pattern?: string;
+  ticket_from_branch?: boolean;
 };
 
 // Labels are label suggestions (issue #162): set fields win over lower levels.

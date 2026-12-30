@@ -138,6 +138,8 @@ func TestValidate(t *testing.T) {
 		"verify model":  {func(s *Settings) { s.Engine.VerifyModel = "nope" }, "not a model profile"},
 		"repo file":     {func(s *Settings) { s.Engine.RepoConfigFile = "../x" }, "inside the repository"},
 		"defaults keys": {func(s *Settings) { s.Engine.Defaults = map[string]any{"bogus": 1} }, "not a repository setting"},
+		"default title": {func(s *Settings) { s.Engine.Defaults = map[string]any{"title": map[string]any{"mode": "always"}} }, "title mode"},
+		"title key":     {func(s *Settings) { s.Engine.Defaults = map[string]any{"title": map[string]any{"modes": "apply"}} }, "modes"},
 		"cross-file":    {func(s *Settings) { s.Engine.CrossFile = &CrossFile{MaxSymbols: 500} }, "cross-file symbols"},
 	} {
 		s := ok
@@ -147,7 +149,8 @@ func TestValidate(t *testing.T) {
 		}
 	}
 	good := ok
-	good.Engine = Engine{VerifyModel: "anthropic:claude", Passes: 3, VerifyCanDrop: "minor", Defaults: map[string]any{"language": "English"}}
+	good.Engine = Engine{VerifyModel: "anthropic:claude", Passes: 3, VerifyCanDrop: "minor", Defaults: map[string]any{"language": "English",
+		"title": map[string]any{"mode": "apply", "base_branches": []any{"!staging"}, "ticket_from_branch": true}}}
 	good.ExtraEnv = []string{"MY_PROXY_CA"}
 	if err := good.Validate(nil); err != nil {
 		t.Errorf("valid settings: %v", err)

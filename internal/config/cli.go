@@ -75,6 +75,12 @@ const ServiceTierCLIVersion = "0.25.0"
 // "console check-config".
 const DeletionsCLIVersion = "0.27.0"
 
+// TitleCLIVersion is the first CLI with the title settings of
+// code-review-bot issue #166: the "title" and "auto_title_instructions"
+// overrides, and title in a repository config. Older CLIs reject the
+// override keys, so every review would fail.
+const TitleCLIVersion = "0.28.0"
+
 // CLIAtLeast reports whether v is at least min. known is false for
 // versions that are not a release (development builds, latest, digests).
 func CLIAtLeast(v, min string) (ok, known bool) {

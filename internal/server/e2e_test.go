@@ -89,6 +89,7 @@ func runE2E(t *testing.T, exec executor.Executor) {
 	var mu sync.Mutex
 	var reviews, notes, issueNotes, issueLabels []string
 	var authSeen []string
+	var titles []string // set on the pull request (issue #266)
 	gh := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -96,7 +97,12 @@ func runE2E(t *testing.T, exec executor.Executor) {
 		body, _ := io.ReadAll(r.Body)
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/repos/o/r/pulls/7":
-			_, _ = io.WriteString(w, `{"title":"feat: A","body":"","html_url":"https://github.com/o/r/pull/7","user":{"login":"dev"},"head":{"ref":"f","sha":"abc123"},"base":{"ref":"main","sha":"base1"}}`)
+			_, _ = io.WriteString(w, `{"title":"OPS-12 fix","body":"","html_url":"https://github.com/o/r/pull/7","user":{"login":"dev"},"head":{"ref":"f","sha":"abc123"},"base":{"ref":"main","sha":"base1"}}`)
+		case r.Method == "PATCH" && r.URL.Path == "/repos/o/r/pulls/7":
+			if strings.Contains(string(body), `"title"`) { // the description is edited too
+				titles = append(titles, string(body))
+			}
+			_, _ = io.WriteString(w, `{}`)
 		case r.Method == "GET" && r.URL.Path == "/repos/o/r/pulls/7/files":
 			b, _ := json.Marshal(e2ePatch)
 			_, _ = fmt.Fprintf(w, `[{"filename":"app.go","status":"modified","patch":%s,"changes":3}]`, b)
@@ -137,7 +143,7 @@ func runE2E(t *testing.T, exec executor.Executor) {
 			Messages []struct{ Content string } `json:"messages"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		content := `{"summary":"Adds A.","cohorts":[],"effort":1,"poem":""}`
+		content := `{"summary":"Adds A.","cohorts":[],"effort":1,"poem":"","title":"feat: add A","title_accurate":false}`
 		if strings.Contains(req.Messages[0].Content, "doing a code review") {
 			content = `{"files":[{"path":"app.go","summary":"A panics."}],"comments":[{"path":"app.go","start_line":4,"end_line":4,"severity":"major","category":"bug","title":"panic in library code","body":"Return an error.","confidence":0.9}]}`
 		}
@@ -173,6 +179,10 @@ func runE2E(t *testing.T, exec executor.Executor) {
 		t.Fatal(err)
 	}
 	defer s.queue.Shutdown(context.Background())
+	if _, err := st.CreateRule(context.Background(), store.Rule{Platform: "github", Host: "github.com", Pattern: "o",
+		Settings: config.Overrides{Title: &config.Title{Mode: config.TitleApply, BaseBranches: []string{"!staging"}}, AutoTitleInstructions: "Name the function."}}, "a@x"); err != nil {
+		t.Fatal(err)
+	}
 
 	body := []byte(`{"action":"opened","number":7,"repository":{"full_name":"o/r","html_url":"https://github.com/o/r"}}`)
 	if w := post(t, s.Handler(), "pull_request", body, sign("s3cret", body)); w.Code != http.StatusAccepted {
@@ -203,6 +213,9 @@ func runE2E(t *testing.T, exec executor.Executor) {
 	}
 	if len(notes) != 1 || !strings.Contains(notes[0], "codereview:summary") || !strings.Contains(notes[0], "Commands") {
 		t.Errorf("summary not posted (with commands footer): %v", notes)
+	}
+	if len(titles) != 1 || !strings.Contains(titles[0], "OPS-12") || !strings.Contains(titles[0], "add A") || !strings.Contains(string(rec.Result), `"title_change"`) {
+		t.Errorf("the rule's title settings (code-review-bot 0.28.0): %v %s", titles, rec.Result)
 	}
 	for _, a := range authSeen {
 		if a != "Bearer ghs_console_token" {

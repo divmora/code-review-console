@@ -11,10 +11,12 @@
 package tuning
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -198,7 +200,7 @@ var (
 		"profile": true, "learnings": true, "instructions": true, "path_instructions": true, "path_filters": true,
 		"max_comments": true, "min_severity": true, "language": true, "poem": true, "auto_review": true, "guidelines": true,
 		"high_level_summary": true, "high_level_summary_placeholder": true, "high_level_summary_instructions": true,
-		"auto_title_placeholder": true, "auto_title_instructions": true, "model": true,
+		"auto_title_placeholder": true, "auto_title_instructions": true, "title": true, "model": true,
 	}
 )
 
@@ -447,6 +449,27 @@ func (e Engine) Validate(profiles map[string]bool) error {
 		if !defaultKeys[k] {
 			return fmt.Errorf("review defaults: %q is not a repository setting", k)
 		}
+	}
+	return checkTitle(e.Defaults["title"])
+}
+
+// checkTitle checks the title block of the repository defaults (nil: none).
+func checkTitle(v any) error {
+	if v == nil {
+		return nil
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("review defaults: title: %w", err)
+	}
+	var t config.Title
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&t); err != nil {
+		return fmt.Errorf("review defaults: title: %w", err)
+	}
+	if err := t.Validate(); err != nil {
+		return fmt.Errorf("review defaults: %w", err)
 	}
 	return nil
 }
