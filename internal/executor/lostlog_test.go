@@ -22,7 +22,7 @@ import (
 // runWithLog runs a review whose job has finished (failed: with exit code
 // 2). log answers each read of the pod's log; try counts from 1. It returns
 // Run's result and how often the log was read.
-func runWithLog(t *testing.T, failed bool, log func(cs *fake.Clientset, try int, marker string) (string, error)) (*Result, error, int) {
+func runWithLog(t *testing.T, failed bool, log func(cs *fake.Clientset, try int, marker string) (string, error)) (*Result, int, error) {
 	t.Helper()
 	cs := fake.NewClientset()
 	marker, reads := "", 0
@@ -59,15 +59,15 @@ func runWithLog(t *testing.T, failed bool, log func(cs *fake.Clientset, try int,
 	}
 	k.logWait = time.Millisecond
 	res, err := k.Run(context.Background(), Task{ID: "x", Kind: "review", URL: "https://gitlab.example.com/g/p/-/merge_requests/1"})
-	return res, err, reads
+	return res, reads, err
 }
 
-var errKubelet = apierrors.NewInternalError(errors.New(`Get "https://10.0.0.1:10250/containerLogs/ns/p/codereview": dial tcp 10.0.0.1:10250: connect: connection refused`))
+var errKubelet = apierrors.NewInternalError(errors.New(`dial tcp 10.0.0.1:10250: connect: connection refused`))
 
 // TestLogReadRetried: a finished review whose log can't be read at first is
 // read again, not failed (issue #261).
 func TestLogReadRetried(t *testing.T) {
-	res, err, reads := runWithLog(t, false, func(_ *fake.Clientset, try int, marker string) (string, error) {
+	res, reads, err := runWithLog(t, false, func(_ *fake.Clientset, try int, marker string) (string, error) {
 		if try < 3 {
 			return "", errKubelet
 		}
@@ -105,7 +105,7 @@ func TestLostLog(t *testing.T) {
 		{"failed review", true, func(*fake.Clientset, int, string) (string, error) { return "", errKubelet }, false, logTries, "read job logs"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, err, reads := runWithLog(t, c.failed, c.log)
+			_, reads, err := runWithLog(t, c.failed, c.log)
 			var lost *LostResultError
 			if err == nil || errors.As(err, &lost) != c.lost || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("err = %v, want lost %v with %q", err, c.lost, c.want)
