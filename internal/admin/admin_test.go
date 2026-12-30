@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -1141,6 +1142,62 @@ func TestTuningAPI(t *testing.T) {
 	}
 	if !e.adm.tuning().Get(context.Background()).DashboardTokenOK("a-dashboard-token-of-length") {
 		t.Error("token saved")
+	}
+}
+
+// The Settings page sends back what it loaded, with the edits: a view-only
+// field in the answer must not make the save fail (#259).
+func TestSettingsPagesSaveWhatTheyLoad(t *testing.T) {
+	e := setup(t, config.OIDC{AllowedEmails: []string{"alice@example.com"}})
+	e.idp.as(map[string]any{"sub": "u1", "email": "alice@example.com", "email_verified": true})
+	_ = e.login(t).Body.Close()
+	csrf := e.csrf(t)
+	t.Setenv("MY_PROXY_CA", "pem")
+	load := func(path string) map[string]any {
+		t.Helper()
+		code, body := e.do(t, "GET", path, "", nil)
+		var v map[string]any
+		if err := json.Unmarshal(body, &v); code != 200 || err != nil {
+			t.Fatalf("get %s: %d %v %s", path, code, err, body)
+		}
+		return v
+	}
+
+	// Tokens and an extra variable, so that every view-only field is in use.
+	first := load("/admin/api/tuning")
+	first["extra_env"] = []string{"MY_PROXY_CA"}
+	first["dashboard_token"], first["dashboard_token_valid_days"] = "a-dashboard-token-of-length", 30
+	first["metrics_token"], first["metrics_access"] = "a-metrics-token-of-length", "token"
+	if code, body := e.do(t, "PUT", "/admin/api/tuning", csrf, first); code != 200 {
+		t.Fatalf("put tuning: %d %s", code, body)
+	}
+	saved := e.adm.tuning().Get(context.Background())
+	tune := load("/admin/api/tuning")
+	if tune["dashboard_token_set"] != true || tune["metrics_token_set"] != true {
+		t.Fatalf("tokens set: %v", tune)
+	}
+	tune["workers"] = 7
+	// View-only fields are ignored, not saved.
+	tune["dashboard_token_set"], tune["metrics_token_set"] = false, false
+	if code, body := e.do(t, "PUT", "/admin/api/tuning", csrf, tune); code != 200 || !bytes.Contains(body, []byte(`"workers":7`)) {
+		t.Fatalf("put tuning as loaded: %d %s", code, body)
+	}
+	want := saved
+	want.Workers = 7
+	if got := e.adm.tuning().Get(context.Background()); !reflect.DeepEqual(got, want) {
+		t.Errorf("only the edited field changes:\n got %+v\nwant %+v", got, want)
+	}
+	// A field the console doesn't know is still refused.
+	tune["no_such_field"] = 7
+	if code, body := e.do(t, "PUT", "/admin/api/tuning", csrf, tune); code != 400 || !bytes.Contains(body, []byte("no_such_field")) {
+		t.Errorf("unknown field: %d %s", code, body)
+	}
+
+	// The rest of the Settings page: Settings.tsx leaves out only "source".
+	set := load("/admin/api/settings")
+	delete(set, "source")
+	if code, body := e.do(t, "PUT", "/admin/api/settings", csrf, set); code != 200 {
+		t.Errorf("put settings as loaded: %d %s", code, body)
 	}
 }
 

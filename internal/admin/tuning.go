@@ -13,17 +13,30 @@ import (
 // dashboard token is never sent back, only whether one is set.
 type tuningView struct {
 	tuning.Settings
+	tuningStatus
 	DashboardTokenHash string `json:"dashboard_token_hash,omitempty"` // hides the embedded field
-	DashboardTokenSet  bool   `json:"dashboard_token_set"`
-	// DashboardTokenExpired: the token is set but no longer works.
-	DashboardTokenExpired bool   `json:"dashboard_token_expired"`
-	MetricsTokenHash      string `json:"metrics_token_hash,omitempty"` // hides the embedded field
-	MetricsTokenSet       bool   `json:"metrics_token_set"`
+	MetricsTokenHash   string `json:"metrics_token_hash,omitempty"`   // hides the embedded field
 	// ExtraEnv hides the embedded field: always sent, as [] when empty
 	// (the stored settings omit it, and the page reads it as a list; #95).
 	ExtraEnv []string `json:"extra_env"`
+}
+
+// tuningStatus is the part of tuningView that can't be edited. The page
+// sends back what it loaded, so a save accepts these fields and ignores
+// them (#259): put new view-only fields here.
+type tuningStatus struct {
+	DashboardTokenSet bool `json:"dashboard_token_set"`
+	// DashboardTokenExpired: the token is set but no longer works.
+	DashboardTokenExpired bool `json:"dashboard_token_expired"`
+	MetricsTokenSet       bool `json:"metrics_token_set"`
 	// EnvSet says which extra variables the console has.
 	EnvSet map[string]bool `json:"env_set"`
+}
+
+// tuningReq is a save of tuningView.
+type tuningReq struct {
+	tuning.Update
+	tuningStatus // ignored
 }
 
 func (a *Admin) tuning() *tuning.Service {
@@ -34,7 +47,7 @@ func (a *Admin) tuning() *tuning.Service {
 }
 
 func viewTuning(t tuning.Settings) tuningView {
-	v := tuningView{Settings: t, DashboardTokenSet: t.DashboardTokenHash != "", EnvSet: map[string]bool{}}
+	v := tuningView{Settings: t, tuningStatus: tuningStatus{DashboardTokenSet: t.DashboardTokenHash != "", EnvSet: map[string]bool{}}}
 	v.Settings.DashboardTokenHash = ""
 	v.DashboardAccess = t.Access()
 	v.MetricsTokenSet, v.Settings.MetricsTokenHash = t.MetricsTokenHash != "", ""
@@ -53,10 +66,11 @@ func (a *Admin) apiGetTuning(w http.ResponseWriter, r *http.Request, s *store.Se
 }
 
 func (a *Admin) apiPutTuning(w http.ResponseWriter, r *http.Request, s *store.Session) {
-	var u tuning.Update
-	if !decode(w, r, &u) {
+	var req tuningReq
+	if !decode(w, r, &req) {
 		return
 	}
+	u := req.Update
 	if err := a.checkEngineCLI(r.Context(), u.Engine); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
