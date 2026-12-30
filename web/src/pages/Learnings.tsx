@@ -151,13 +151,15 @@ export default function Learnings() {
                   <TableCell className="min-w-64 align-top whitespace-normal">
                     <div>{l.text}</div>
                     {l.path && (
-                      <Badge variant="outline" className="mt-1 font-normal text-muted-foreground">
+                      <Badge variant="outline" className="mt-1 shrink justify-start rounded-md font-normal break-all whitespace-normal text-muted-foreground">
                         files: {l.path}
                       </Badge>
                     )}
                   </TableCell>
-                  <TableCell className="w-36 align-top">
+                  <TableCell className="align-top">
+                    {/* The width goes on the select: a table squeezes a cell's own width when a long learning needs the room. */}
                     <NativeSelect
+                      className="w-28"
                       aria-label="Status"
                       value={l.status}
                       disabled={!licensed}
