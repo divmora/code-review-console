@@ -283,7 +283,7 @@ func (s *Server) learnFromReply(tgt target, ref vcs.Ref, in learnInput, sourceRe
 				Path     string `json:"path"`
 				Reason   string `json:"reason"`
 				// ThisChange: the rule is only about this merge request
-				// ("that belongs to another ticket"). Older CLIs don't say.
+				// ("that belongs to another ticket"). CLIs before 0.29.0 don't say.
 				ThisChange bool `json:"this_change"`
 				Usage      struct {
 					InputTokens  int `json:"InputTokens"`
