@@ -36,7 +36,9 @@ The console runs the `codereview` CLI for every review, so the two must agree on
   the flags to older releases. It learns the release from the Executor's image tag, or by running the
   local binary's `codereview version` once, on its first job. An image with no tag or a bare digest counts as
   current, so pin a release tag when the Executor runs anything older than v0.9.0.
-- **v0.27.3, which the console image bundles,** does a full review after a force-push or rebase on GitHub, where an
+- **v0.27.4, which the console image bundles,** no longer asks in a follow-up review whether a file was committed when
+  the same merge request adds it and an earlier review read it. No new settings.
+- **v0.27.3** does a full review after a force-push or rebase on GitHub, where an
   incremental one could miss files. It also recognises a major library upgrade when the old and new version are in
   different files (a deleted `bower_components/` copy and a new `package.json` entry); a review's details name the file
   the old version was in. No new settings.
@@ -393,7 +395,7 @@ Configure the Deployment with environment variables, for example:
 ```yaml
 env:
   - { name: CODEREVIEW_CONSOLE_EXECUTOR, value: kubernetes }
-  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.27.3 }
+  - { name: CODEREVIEW_CONSOLE_IMAGE, value: ghcr.io/divmora/code-review-bot:0.27.4 }
   - { name: CODEREVIEW_CONSOLE_KUBE_NAMESPACE, value: code-review }
   - { name: CODEREVIEW_CONSOLE_BASE_URL, value: https://review.example.com }
   - { name: CODEREVIEW_CONSOLE_OIDC_ISSUER, value: https://idp.example.com }
