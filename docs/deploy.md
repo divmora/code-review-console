@@ -423,6 +423,14 @@ never retried. While it waits, the status dashboard's **Pending** list shows why
 push to the same merge request joins the waiting review. A missing image, an RBAC refusal, a
 LimitRange or an admission webhook's refusal still fail the review at once.
 
+### When a running review's status can't be read
+
+While a review runs, the console asks the Kubernetes API for its Job's status every 2 seconds. If the API
+server doesn't answer (a restart, an upgrade, a 429 or 5xx), the review runs on and the console keeps
+asking. It stops the review and records it as failed only after 5 minutes without an answer, or at the
+job's deadline if that comes first. A Job that no longer exists, or a Role that doesn't allow the read,
+fails the review at once.
+
 ### When a review's result can't be read
 
 The console reads a finished review's result from its pod's log. If the node doesn't answer, it tries

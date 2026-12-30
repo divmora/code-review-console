@@ -45,6 +45,8 @@ type Kubernetes struct {
 	// logWait is the wait before the second try to read a finished pod's
 	// log; it doubles up to maxLogWait.
 	logWait time.Duration
+	// maxOutage is how long a running job's status may stay unreadable.
+	maxOutage time.Duration
 	// noEvents is set once listing events is forbidden.
 	noEvents *atomic.Bool
 }
@@ -178,7 +180,7 @@ func CheckKube(cfg config.KubeExecutor) error {
 }
 
 func newKubernetes(cfg config.KubeExecutor, pass []string, cs kubernetes.Interface, poll time.Duration) (*Kubernetes, error) {
-	k := &Kubernetes{cfg: cfg, pass: pass, cs: cs, poll: poll, logWait: poll, noEvents: &atomic.Bool{}}
+	k := &Kubernetes{cfg: cfg, pass: pass, cs: cs, poll: poll, logWait: poll, maxOutage: maxStatusOutage, noEvents: &atomic.Bool{}}
 	if len(cfg.Tolerations) > 0 {
 		if err := strictJSON(cfg.Tolerations, &k.tolerations); err != nil {
 			return nil, fmt.Errorf("executor.kubernetes.tolerations: %w", err)
@@ -505,18 +507,49 @@ func addCheckout(job *batchv1.Job, env map[string]string) {
 	main.WorkingDir = checkoutDir
 }
 
-// wait polls until the job finishes. It returns whether it succeeded.
+// maxStatusOutage is how long wait goes on without an answer about a running
+// job: enough for a control plane upgrade. The job's deadline can end it
+// sooner.
+const maxStatusOutage = 5 * time.Minute
+
+// wait polls until the job finishes. It returns whether it succeeded. A
+// status read that fails doesn't stop the job, whose pod runs on without the
+// API server: wait asks again until reads have failed for maxOutage (issue
+// #263).
 func (k *Kubernetes) wait(ctx context.Context, name string) (bool, error) {
 	jobs := k.cs.BatchV1().Jobs(k.cfg.Namespace)
 	tick := time.NewTicker(k.poll)
 	defer tick.Stop()
+	var failing time.Time // the first of the failed reads in a row
 	for {
 		j, err := jobs.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
-			return false, fmt.Errorf("get job: %w", err)
+			// Unlike in mayPass, a 401 can pass: the same credentials
+			// created this job.
+			if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
+				return false, fmt.Errorf("get job: %w", err)
+			}
+			if failing.IsZero() {
+				failing = time.Now()
+				slog.Warn("kubernetes executor: could not read a running job's status; the job runs on, trying again",
+					"job", name, "for", k.maxOutage, "error", err)
+			} else if time.Since(failing) >= k.maxOutage {
+				return false, fmt.Errorf("get job: no answer for %s: %w", k.maxOutage, err)
+			}
+			select {
+			case <-ctx.Done():
+				return false, ctx.Err()
+			case <-tick.C:
+			}
+			continue
+		}
+		if !failing.IsZero() {
+			slog.Info("kubernetes executor: a running job's status can be read again",
+				"job", name, "after", time.Since(failing).Round(time.Second))
+			failing = time.Time{}
 		}
 		if j.Status.Succeeded > 0 {
 			return true, nil
