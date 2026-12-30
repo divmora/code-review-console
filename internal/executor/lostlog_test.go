@@ -102,7 +102,9 @@ func TestLostLog(t *testing.T) {
 		{"message instead of the log", false, func(*fake.Clientset, int, string) (string, error) {
 			return "unable to retrieve container logs for containerd://abc", nil
 		}, true, 1, "unable to retrieve container logs"},
-		{"failed review", true, func(*fake.Clientset, int, string) (string, error) { return "", errKubelet }, false, logTries, "read job logs"},
+		{"failed review, log not allowed", true, func(*fake.Clientset, int, string) (string, error) {
+			return "", apierrors.NewForbidden(podLog, "p", errors.New("no"))
+		}, false, 1, "read job logs"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, reads, err := runWithLog(t, c.failed, c.log)
@@ -111,7 +113,7 @@ func TestLostLog(t *testing.T) {
 				t.Errorf("err = %v, want lost %v with %q", err, c.lost, c.want)
 			}
 			if Transient(err) != nil {
-				t.Error("a review that ran must never run again")
+				t.Error("a review that ran to its end must never run again")
 			}
 			if reads != c.reads {
 				t.Errorf("%d reads, want %d", reads, c.reads)

@@ -422,11 +422,27 @@ answers 429 or 5xx or doesn't answer, and an image pull that fails for a reason 
 image or tag (a registry outage or rate limit). It waits 30 seconds, then twice as long each time up
 to 5 minutes, and fails after 9 tries (about half an hour) with the last error. Nothing was posted on
 the merge request at that point, because the review CLI never ran; a review that already started is
-never retried. While it waits, the status dashboard's **Pending** list shows why, for example
+retried only when its [node or pod is taken away](#when-a-reviews-node-goes-away). While it waits, the
+status dashboard's **Pending** list shows why, for example
 `waiting: namespace quota full, try 2 of 9`, a review that ran after a retry says so on **Reviews**
 (`ran on try 3 (namespace quota full)`), and `codereview_job_retries_total` counts the retries. A
 push to the same merge request joins the waiting review. A missing image, an RBAC refusal, a
 LimitRange or an admission webhook's refusal still fail the review at once.
+
+### When a review's node goes away
+
+A review that is stopped from outside, not by its own error, also goes back to the queue, with the same
+waits and the same limit of 9 tries: its node was shut down, reclaimed (a spot interruption) or lost, or
+its pod was evicted by a drain, by a pod with a higher priority or because the node ran short of memory
+or disk. The console sees this on the review's pod, or from a pod or node that no longer exists or
+can't be reached. The next try is a complete run and uses tokens again; findings already posted are
+recognized and not posted twice. Until it starts, the commit status can say that the review failed. No
+failure comment is posted while a try is left. After the last one the review fails with, for example,
+`the node running the review was shut down`; the console's log has the details. A review that runs past
+its deadline or its own memory or storage limits still fails at once.
+
+Where the API server can never reach the nodes' kubelets, so that no pod log can be read, a failing
+review looks like one whose node is gone and is tried again too.
 
 ### When a running review's status can't be read
 
@@ -525,7 +541,22 @@ An unknown field is refused when you save, so a typo doesn't silently drop a rul
 class must exist.
 `pod_labels` are merged with the console's own labels, which win on conflict because the console
 finds review pods by them. With Karpenter, `karpenter.sh/do-not-disrupt: "true"` keeps
-consolidation from evicting a review mid-run.
+consolidation from evicting a review mid-run. It doesn't stop a spot interruption: the cloud provider
+takes the node back about two minutes after its warning. Such a review
+[runs again](#when-a-reviews-node-goes-away); to avoid the lost time and tokens, keep review pods on
+on-demand nodes with this **node selector** (Karpenter):
+
+```
+karpenter.sh/capacity-type=on-demand
+```
+
+On EKS managed node groups the label is `eks.amazonaws.com/capacityType=ON_DEMAND`. On GKE, where only
+spot nodes have a label, use this **affinity**:
+
+```json
+{"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [
+  {"matchExpressions": [{"key": "cloud.google.com/gke-spot", "operator": "DoesNotExist"}]}]}}}
+```
 
 ### Private CA certificates
 
@@ -827,7 +858,7 @@ gives a ready-made scrape config:
 | `codereview_start_time_seconds` | gauge | |
 | `codereview_queue_pending`, `codereview_queue_running`, `codereview_queue_capacity`, `codereview_workers` | gauge | |
 | `codereview_jobs_total` | counter | `kind` (review, full_review, answer, help), `state` (done, skipped, failed) |
-| `codereview_job_retries_total` | counter | `kind`, `reason` (namespace quota full, Kubernetes API busy, Kubernetes API unavailable, image pull failing) |
+| `codereview_job_retries_total` | counter | `kind`, `reason` (namespace quota full, Kubernetes API busy, Kubernetes API unavailable, image pull failing, node shut down, pod evicted) |
 | `codereview_job_duration_seconds` | histogram | `kind` |
 | `codereview_model_tokens_total` | counter | `direction` (input, output) |
 | `codereview_review_comments_total` | counter | |

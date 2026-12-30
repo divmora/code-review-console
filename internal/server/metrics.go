@@ -68,7 +68,7 @@ func (s *Server) initMetrics() {
 	m.duration = m.reg.Histogram("codereview_job_duration_seconds", "How long finished jobs ran, by kind.", jobBuckets)
 	m.tokens = m.reg.Counter("codereview_model_tokens_total", "Model tokens used by finished jobs, by direction (input, output).")
 	m.comments = m.reg.Counter("codereview_review_comments_total", "Comments posted by reviews.")
-	m.retries = m.reg.Counter("codereview_job_retries_total", "Jobs put back to wait because they could not start for a transient reason, by kind and reason (namespace quota full, Kubernetes API busy or unavailable, image pull failing).")
+	m.retries = m.reg.Counter("codereview_job_retries_total", "Jobs put back to wait because they could not run for a transient reason, by kind and reason (namespace quota full, Kubernetes API busy or unavailable, image pull failing, node shut down, pod evicted).")
 	m.hooks = m.reg.Counter("codereview_webhooks_total", "Webhook deliveries by platform and outcome (queued, ignored, duplicate, rejected, error).")
 	m.reg.Gauge("codereview_license_state", "The Divmora license state: 1 for the current one (none, active, grace, expired, invalid).", func() []metrics.Sample {
 		st := s.lic().Status()

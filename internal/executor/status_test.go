@@ -41,7 +41,7 @@ func waitWith(t *testing.T, ctx context.Context, maxOutage time.Duration, status
 		t.Fatal(err)
 	}
 	k.poll, k.maxOutage = 2*time.Millisecond, maxOutage
-	ok, err := k.wait(ctx, "j")
+	ok, _, err := k.wait(ctx, "j")
 	return ok, reads, err
 }
 
