@@ -22,6 +22,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Textarea } from "@/components/ui/textarea";
 import type { Feature, Me, Overrides } from "./types";
 import { diffCount, useUnsaved } from "./unsaved";
+import { TitleFields, titleChip, titleForm, titleOf } from "./titles";
 import { LabelFields, labelForm, labelsChip, labelsOf, type RepoRef } from "./labels";
 
 // ---- toast ----
@@ -301,6 +302,8 @@ export function settingsChips(st: Overrides = {}): string[] {
   const lc = labelsChip(st.labels);
   if (lc) out.push(lc);
   if (st.label_issues != null) out.push("issue labels " + (st.label_issues ? "on" : "off"));
+  const tc = titleChip(st);
+  if (tc) out.push(tc);
   if (st.instructions) out.push("instructions");
   return out;
 }
@@ -346,6 +349,7 @@ export function SettingsEditor({ value, onSave, onCancel, extra, inheritModel = 
   const [diagram, setDiagram] = useState(st.diagram ?? "");
   const [labels, setLabels] = useState(() => labelForm(st.labels));
   const [labelIssues, setLabelIssues] = useState<boolean | null>(st.label_issues ?? null);
+  const [title, setTitle] = useState(() => titleForm(st));
   const [instr, setInstr] = useState(st.instructions ?? "");
   const current = (): Overrides => {
     const s: Overrides = {};
@@ -359,6 +363,7 @@ export function SettingsEditor({ value, onSave, onCancel, extra, inheritModel = 
     const l = labelsOf(labels);
     if (l) s.labels = l;
     if (labelIssues !== null) s.label_issues = labelIssues;
+    Object.assign(s, titleOf(title));
     if (instr.trim()) s.instructions = instr.trim();
     return s;
   };
@@ -370,6 +375,7 @@ export function SettingsEditor({ value, onSave, onCancel, extra, inheritModel = 
     ...(st.diagram ? { diagram: st.diagram } : {}),
     ...(labelsOf(labelForm(st.labels)) ? { labels: labelsOf(labelForm(st.labels)) } : {}),
     ...(st.label_issues != null ? { label_issues: st.label_issues } : {}),
+    ...titleOf(titleForm(st)),
     ...(st.instructions?.trim() ? { instructions: st.instructions.trim() } : {}),
   };
   const discard = () => {
@@ -382,9 +388,10 @@ export function SettingsEditor({ value, onSave, onCancel, extra, inheritModel = 
     setDiagram(st.diagram ?? "");
     setLabels(labelForm(st.labels));
     setLabelIssues(st.label_issues ?? null);
+    setTitle(titleForm(st));
     setInstr(st.instructions ?? "");
   };
-  useUnsaved("editor:" + (unsaved || ""), unsaved ? { label: unsaved, count: diffCount(current(), loaded, ["profile", "max_comments", "min_severity", "model", "auto_review", "drafts", "diagram", "labels", "label_issues", "instructions"]), save, discard } : null);
+  useUnsaved("editor:" + (unsaved || ""), unsaved ? { label: unsaved, count: diffCount(current(), loaded, ["profile", "max_comments", "min_severity", "model", "auto_review", "drafts", "diagram", "labels", "label_issues", "title", "auto_title_instructions", "instructions"]), save, discard } : null);
   return (
     <div className="grid gap-5">
       {extra}
@@ -435,6 +442,7 @@ export function SettingsEditor({ value, onSave, onCancel, extra, inheritModel = 
         </Field>
       </FormGrid>
       <LabelFields value={labels} onChange={setLabels} issues={labelIssues} onIssues={setLabelIssues} repo={labelRepo} />
+      <TitleFields value={title} onChange={setTitle} />
       <Field label="Extra review instructions">
         <Textarea rows={4} maxLength={8000} placeholder="Appended to the repository's own instructions" value={instr} onChange={(e) => setInstr(e.target.value)} />
       </Field>

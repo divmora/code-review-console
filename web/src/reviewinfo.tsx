@@ -13,7 +13,8 @@ import { fmtNum } from "./format";
 // code host didn't list every changed file (files_incomplete,
 // coverage.incomplete). 0.27.3 names the file a library's old version was in
 // when it isn't the one that makes the upgrade (upgrades.from_path), and the
-// old version can be "unknown". Older results have none of it, and the
+// old version can be "unknown". 0.28.0 says when the bot changed the merge
+// request's title (title_change). Older results have none of it, and the
 // sections are left out.
 
 type ScoreBasis = {
@@ -127,6 +128,18 @@ export function PartlyReviewed({ r }: { r: any }) {
         </p>
       )}
     </div>
+  );
+}
+
+// TitleChanged says that the bot replaced the merge request's title, and why.
+export function TitleChanged({ r }: { r: any }) {
+  const c: { from: string; to: string; placeholder?: boolean } | undefined = r?.title_change;
+  if (!c) return null;
+  return (
+    <p className="text-xs break-words text-muted-foreground">
+      Title changed to <span className="text-foreground">{c.to}</span> (it was {c.from || "empty"}),{" "}
+      {c.placeholder ? "as its author asked in the title" : "because the old one said nothing about the change"}.
+    </p>
   );
 }
 

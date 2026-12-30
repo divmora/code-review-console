@@ -12,7 +12,8 @@ import (
 // checkEngineCLI refuses review engine settings that need a newer CLI:
 // cross-file context (review.cross_file) needs 0.10.0, the prompt layout
 // (review.prompt_layout) 0.14.0, the budget for deleted files
-// (review.deletion_batches) 0.27.0. Older releases ignore the keys in
+// (review.deletion_batches) 0.27.0, title in the repository defaults
+// (review.defaults.title) 0.28.0. Older releases ignore the keys in
 // reviews but fail "console check-config".
 func (a *Admin) checkEngineCLI(ctx context.Context, e tuning.Engine) error {
 	var need []cliNeed
@@ -24,6 +25,9 @@ func (a *Admin) checkEngineCLI(ctx context.Context, e tuning.Engine) error {
 	}
 	if e.DeletionBatches != 0 {
 		need = append(need, cliNeed{"deletion_batches", config.DeletionsCLIVersion})
+	}
+	if _, ok := e.Defaults["title"]; ok {
+		need = append(need, cliNeed{"title settings", config.TitleCLIVersion})
 	}
 	return a.requireCLI(ctx, need...)
 }
@@ -52,8 +56,8 @@ func (a *Admin) checkModelCLI(ctx context.Context, m config.ModelProfile) error 
 // release can't take: older CLIs reject override keys they don't know, so
 // every review would fail. A flow diagram (issue #161) needs 0.7.0, labels
 // (issue #162) 0.8.0, and their deny patterns and companion rules and
-// issue labels (issue #221) 0.15.0. Unknown versions (the local executor, latest, a
-// digest) are allowed.
+// issue labels (issue #221) 0.15.0, title settings (issue #266) 0.28.0. Unknown
+// versions (the local executor, latest, a digest) are allowed.
 func (a *Admin) checkCLIFeatures(ctx context.Context, o *config.Overrides) error {
 	if o == nil {
 		return nil
@@ -70,6 +74,9 @@ func (a *Admin) checkCLIFeatures(ctx context.Context, o *config.Overrides) error
 	}
 	if o.LabelIssues != nil && *o.LabelIssues {
 		need = append(need, cliNeed{"issue labels", config.IssueLabelsCLIVersion})
+	}
+	if !o.Title.Empty() || o.AutoTitleInstructions != "" {
+		need = append(need, cliNeed{"title settings", config.TitleCLIVersion})
 	}
 	return a.requireCLI(ctx, need...)
 }

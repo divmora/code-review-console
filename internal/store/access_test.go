@@ -182,3 +182,25 @@ func TestMergeDiagramAndLabels(t *testing.T) {
 		t.Error("nothing set: nothing sent")
 	}
 }
+
+// TestMergeTitle: title settings merge field by field; the more specific
+// instructions replace the others (issue #266).
+func TestMergeTitle(t *testing.T) {
+	on := true
+	defaults := config.Overrides{Title: &config.Title{Mode: "suggest", BaseBranches: []string{"!staging"}}, AutoTitleInstructions: "Use English."}
+	rule := config.Overrides{Title: &config.Title{Mode: "apply", TicketFromBranch: &on}}
+	repo := config.Overrides{Title: &config.Title{TicketPattern: "none"}, AutoTitleInstructions: "Start with the service."}
+	got := Merge(Merge(defaults, rule), repo)
+	if x := got.Title; x == nil || x.Mode != "apply" || len(x.BaseBranches) != 1 || x.TicketPattern != "none" || x.TicketFromBranch == nil || !*x.TicketFromBranch {
+		t.Errorf("title: %+v", got.Title)
+	}
+	if got.AutoTitleInstructions != "Start with the service." {
+		t.Errorf("instructions: %q", got.AutoTitleInstructions)
+	}
+	if got := Merge(defaults, rule); got.AutoTitleInstructions != "Use English." || defaults.Title.Mode != "suggest" {
+		t.Errorf("inherited instructions %q, defaults %+v", got.AutoTitleInstructions, defaults.Title)
+	}
+	if got := Merge(config.Overrides{Title: &config.Title{}}, config.Overrides{}); got.Title != nil {
+		t.Error("nothing set: nothing sent")
+	}
+}
