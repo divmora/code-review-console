@@ -35,6 +35,7 @@ type Memory struct {
 	creds        map[int64]*store.HostCredential
 	dashboards   map[int64]*store.Dashboard
 	learns       []*store.Learning
+	learnChecks  map[int64]time.Time // when each learning's facts were last checked
 	jobs         []store.Job
 	sessions     map[string]store.Session
 	sessionID    int64
@@ -500,7 +501,7 @@ func (m *Memory) CreateLearning(_ context.Context, in store.Learning, actor stri
 	}
 	m.nextID++
 	in.ID, in.CreatedAt, in.UpdatedAt, in.UpdatedBy = m.nextID, time.Now(), time.Now(), actor
-	in.Platform, in.Host = strings.ToLower(in.Platform), strings.ToLower(in.Host)
+	in.Platform, in.Host, in.SourceRepo = strings.ToLower(in.Platform), strings.ToLower(in.Host), strings.ToLower(in.SourceRepo)
 	c := in
 	m.learns = append(m.learns, &c)
 	m.addAudit(actor, "learning.create", in.Platform+":"+in.Host+"/"+in.Scope, map[string]any{"text": in.Text})
@@ -513,8 +514,17 @@ func (m *Memory) UpdateLearning(_ context.Context, in store.Learning, actor stri
 	defer m.mu.Unlock()
 	for _, l := range m.learns {
 		if l.ID == in.ID {
+			before := *l
+			if in.Status != store.LearningDisabled {
+				in.Reason, in.ReasonNote = "", ""
+			}
+			if l.Path != in.Path || l.Scope != in.Scope {
+				l.PathMissingAt = nil
+				delete(m.learnChecks, l.ID)
+			}
 			l.Scope, l.Text, l.Path, l.Status, l.UpdatedBy, l.UpdatedAt = in.Scope, in.Text, in.Path, in.Status, actor, time.Now()
-			m.addAudit(actor, "learning.update", l.Platform+":"+l.Host+"/"+l.Scope, map[string]any{"text": l.Text})
+			l.Reason, l.ReasonNote, l.PROnly = in.Reason, in.ReasonNote, in.PROnly && l.SourceNumber > 0
+			m.addAudit(actor, store.LearningUpdateAction(&before, l), l.Platform+":"+l.Host+"/"+l.Scope, map[string]any{"text": l.Text, "reason": l.Reason, "reason_note": l.ReasonNote})
 			c := *l
 			return &c, nil
 		}
@@ -533,6 +543,67 @@ func (m *Memory) DeleteLearning(_ context.Context, id int64, actor string) error
 		}
 	}
 	return store.ErrNotFound
+}
+
+func (m *Memory) SetLearningSource(_ context.Context, platform, host, repo string, number int, state string, at time.Time) (int, error) {
+	platform, host, repo = store.RepoKey(platform, host, repo)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, l := range m.learns {
+		if l.Platform != platform || l.Host != host || l.SourceRepo != repo || l.SourceNumber != number || l.SourceState == store.SourceMerged {
+			continue
+		}
+		if l.SourceState != state {
+			l.SourceState, l.SourceClosedAt = state, nil
+			if state != store.SourceOpen {
+				l.SourceClosedAt = &at
+			}
+		}
+		if state == store.SourceMerged && l.PROnly && l.Status != store.LearningDisabled {
+			l.Status, l.Reason, l.ReasonNote = store.LearningDisabled, store.ReasonOutdated, store.MergedNote
+			l.UpdatedBy, l.UpdatedAt = store.LearningBot, time.Now()
+			m.addAudit(store.LearningBot, "learning.update", l.Platform+":"+l.Host+"/"+l.Scope, map[string]any{"text": l.Text, "reason": l.Reason})
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (m *Memory) ClaimLearningChecks(_ context.Context, before time.Time, limit int) ([]store.Learning, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.learnChecks == nil {
+		m.learnChecks = map[int64]time.Time{}
+	}
+	var out []store.Learning
+	for _, l := range m.learns {
+		if len(out) == limit {
+			break
+		}
+		if l.Status == store.LearningDisabled || !m.learnChecks[l.ID].Before(before) ||
+			(l.Path == "" && (l.SourceNumber == 0 || l.SourceState == store.SourceMerged)) {
+			continue
+		}
+		m.learnChecks[l.ID] = time.Now()
+		out = append(out, *l)
+	}
+	return out, nil
+}
+
+func (m *Memory) SetLearningPath(_ context.Context, id int64, path string, missing bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, l := range m.learns {
+		if l.ID == id && l.Path == path {
+			if now := time.Now(); !missing {
+				l.PathMissingAt = nil
+			} else if l.PathMissingAt == nil {
+				l.PathMissingAt = &now
+			}
+		}
+	}
+	return nil
 }
 
 func (m *Memory) InsertWebhookEvents(_ context.Context, events []store.WebhookEvent) error {

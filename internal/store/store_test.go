@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/divmora/code-review-console/internal/clientip"
 	"github.com/divmora/code-review-console/internal/config"
@@ -416,6 +418,148 @@ func TestLearnings(t *testing.T) {
 	}
 	if err := p.DeleteLearning(ctx, l.ID, "a@x"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("second delete: %v", err)
+	}
+}
+
+// TestLearningFacts: reasons, the state of the merge request a learning came
+// from, and the daily checks (issue #273).
+func TestLearningFacts(t *testing.T) {
+	p := openTest(t)
+	ctx := context.Background()
+	const host = "facts.example.com"
+	add := func(text, path string, number int, prOnly bool) *Learning {
+		t.Helper()
+		l, err := p.CreateLearning(ctx, Learning{Platform: "gitlab", Host: host, Scope: "acme/pay", Text: text, Path: path, Status: LearningActive,
+			LearningFacts: LearningFacts{SourceRepo: "Acme/Pay", SourceNumber: number, PROnly: prOnly}}, LearningBot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	find := func(id int64) Learning {
+		t.Helper()
+		ls, err := p.ListLearnings(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range ls {
+			if l.ID == id {
+				return l
+			}
+		}
+		t.Fatalf("learning %d is gone", id)
+		return Learning{}
+	}
+	general, own, plain := add("general", "old/**", 7, false), add("own", "", 7, true), add("plain", "", 0, false)
+	if general.SourceRepo != "acme/pay" || !own.PROnly {
+		t.Fatalf("created: %+v %+v", general, own)
+	}
+
+	before := time.Now().Add(-time.Hour)
+	mine := func() (ids []int64) {
+		ls, err := p.ClaimLearningChecks(ctx, before, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range ls {
+			if l.Host == host {
+				ids = append(ids, l.ID)
+			}
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	if got := mine(); !slices.Equal(got, []int64{general.ID, own.ID}) {
+		t.Errorf("to check: %v (plain is %d)", got, plain.ID)
+	}
+	if got := mine(); len(got) != 0 {
+		t.Errorf("claimed twice: %v", got)
+	}
+
+	at := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	if n, err := p.SetLearningSource(ctx, "gitlab", host, "Acme/Pay", 7, SourceClosed, at); err != nil || n != 0 {
+		t.Fatalf("closed: %d %v", n, err)
+	}
+	if l := find(own.ID); l.Status != LearningActive || l.SourceState != SourceClosed || !l.SourceClosedAt.Equal(at) || !l.UpdatedAt.Equal(own.UpdatedAt) {
+		t.Errorf("closed: %+v", l)
+	}
+	if _, err := p.SetLearningSource(ctx, "gitlab", host, "acme/pay", 7, SourceOpen, at); err != nil || find(own.ID).SourceClosedAt != nil {
+		t.Errorf("reopened: %v %+v", err, find(own.ID))
+	}
+	if n, err := p.SetLearningSource(ctx, "gitlab", host, "acme/pay", 7, SourceMerged, at); err != nil || n != 1 {
+		t.Fatalf("merged: %d %v", n, err)
+	}
+	if n, err := p.SetLearningSource(ctx, "gitlab", host, "acme/pay", 7, SourceMerged, at.Add(time.Hour)); err != nil || n != 0 {
+		t.Fatalf("merged again: %d %v", n, err)
+	}
+	if l := find(own.ID); l.Status != LearningDisabled || l.Reason != ReasonOutdated || l.UpdatedBy != LearningBot {
+		t.Errorf("limited to the merged one: %+v", l)
+	}
+	if l := find(general.ID); l.Status != LearningActive || l.SourceState != SourceMerged || !l.SourceClosedAt.Equal(at) {
+		t.Errorf("general: %+v", l)
+	}
+
+	if err := p.SetLearningPath(ctx, general.ID, "changed/**", true); err != nil || find(general.ID).PathMissingAt != nil {
+		t.Errorf("a check of an earlier path must not count: %v", err)
+	}
+	if err := p.SetLearningPath(ctx, general.ID, "old/**", true); err != nil || find(general.ID).PathMissingAt == nil {
+		t.Errorf("path missing: %v", err)
+	}
+	// Saved as it is: an admin looked and kept it. A new path is checked anew.
+	in := find(general.ID)
+	up, err := p.UpdateLearning(ctx, in, "a@x")
+	if err != nil || up.PathMissingAt == nil {
+		t.Fatalf("keep: %+v %v", up, err)
+	}
+	in.Path = "new/**"
+	if up, err = p.UpdateLearning(ctx, in, "a@x"); err != nil || up.PathMissingAt != nil {
+		t.Errorf("new path: %+v %v", up, err)
+	}
+	in.Status, in.Reason, in.ReasonNote = LearningDisabled, ReasonDuplicate, "same as #3"
+	if up, err = p.UpdateLearning(ctx, in, "a@x"); err != nil || up.Reason != ReasonDuplicate || up.ReasonNote != "same as #3" {
+		t.Errorf("disable: %+v %v", up, err)
+	}
+	in.Status = LearningActive
+	if up, err = p.UpdateLearning(ctx, in, "a@x"); err != nil || up.Reason != "" || up.ReasonNote != "" {
+		t.Errorf("an active learning has no reason: %+v %v", up, err)
+	}
+	entries, err := p.SearchAudit(ctx, AuditFilter{Target: host, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actions []string
+	reason := false
+	for _, e := range entries {
+		actions = append(actions, e.Action)
+		reason = reason || strings.Contains(string(e.Detail), `"reason": "duplicate"`) || strings.Contains(string(e.Detail), `"reason":"duplicate"`)
+	}
+	if !slices.Contains(actions, "learning.keep") || !reason {
+		t.Errorf("audit: %v, reason recorded: %v", actions, reason)
+	}
+}
+
+// TestLearningSourceBackfill: existing learnings get their merge request
+// from their link (migration 32).
+func TestLearningSourceBackfill(t *testing.T) {
+	p := openTest(t)
+	ctx := context.Background()
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE learnings (id bigserial PRIMARY KEY, platform text, host text, source_url text NOT NULL DEFAULT '') ON COMMIT DROP;
+		INSERT INTO learnings (source_url) VALUES ('https://gl.example.com/Acme/pay/api/-/merge_requests/41'), ('https://github.com/acme/pull/pull/7'),
+			('https://bitbucket.org/acme/pay/pull-requests/3'), (''), ('https://example.com/other')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, learningFactsSQL); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := tx.Query(ctx, `SELECT source_repo || '!' || source_number FROM learnings ORDER BY id`)
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if want := []string{"acme/pay/api!41", "acme/pull!7", "acme/pay!3", "!0", "!0"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("backfill: %v %v, want %v", got, err, want)
 	}
 }
 

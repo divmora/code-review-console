@@ -26,6 +26,7 @@ import (
 	"github.com/divmora/code-review-console/internal/config"
 	"github.com/divmora/code-review-console/internal/ee/license"
 	"github.com/divmora/code-review-console/internal/hosts"
+	"github.com/divmora/code-review-console/internal/learnings"
 	"github.com/divmora/code-review-console/internal/secrets"
 	"github.com/divmora/code-review-console/internal/settings"
 	"github.com/divmora/code-review-console/internal/store"
@@ -1648,7 +1649,19 @@ func (a *Admin) apiListLearnings(w http.ResponseWriter, r *http.Request, s *stor
 		a.serverError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"learnings": ls})
+	similar := learnings.Similar(ls)
+	out := make([]learningView, 0, len(ls))
+	for _, l := range ls {
+		out = append(out, learningView{Learning: l, Flags: learnings.Flags(l), Similar: similar[l.ID]})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"learnings": out})
+}
+
+// learningView is a learning with what an admin should look at (issue #273).
+type learningView struct {
+	store.Learning
+	Flags   []string `json:"flags"`             // why it may be outdated
+	Similar []int64  `json:"similar,omitempty"` // learnings close to it
 }
 
 type learningReq struct {
@@ -1658,6 +1671,10 @@ type learningReq struct {
 	Text     string `json:"text"`
 	Path     string `json:"path"`
 	Status   string `json:"status"`
+	// Updates only; left out, they stay as they are.
+	Reason     *string `json:"reason"`
+	ReasonNote *string `json:"reason_note"`
+	PROnly     *bool   `json:"pr_only"`
 }
 
 func (req *learningReq) check() error {
@@ -1682,6 +1699,14 @@ func (req *learningReq) check() error {
 	case store.LearningActive, store.LearningPending, store.LearningDisabled:
 	default:
 		return errors.New("status must be active, pending or disabled")
+	}
+	if req.Reason != nil && !store.ValidReason(*req.Reason) {
+		return errors.New("reason must be wrong, outdated, duplicate, hides or other")
+	}
+	if req.ReasonNote != nil {
+		if *req.ReasonNote = strings.TrimSpace(*req.ReasonNote); len(*req.ReasonNote) > store.MaxReasonNote {
+			return fmt.Errorf("the note can have at most %d characters", store.MaxReasonNote)
+		}
 	}
 	return nil
 }
@@ -1729,7 +1754,30 @@ func (a *Admin) apiUpdateLearning(w http.ResponseWriter, r *http.Request, s *sto
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	l, err := a.store.UpdateLearning(r.Context(), store.Learning{ID: id, Scope: req.Scope, Text: req.Text, Path: req.Path, Status: req.Status}, s.Email)
+	in := store.Learning{ID: id}
+	if req.Reason == nil || req.ReasonNote == nil || req.PROnly == nil {
+		all, err := a.store.ListLearnings(r.Context())
+		if err != nil {
+			a.serverError(w, err)
+			return
+		}
+		for _, l := range all {
+			if l.ID == id {
+				in = l
+			}
+		}
+	}
+	in.Scope, in.Text, in.Path, in.Status = req.Scope, req.Text, req.Path, req.Status
+	if req.Reason != nil {
+		in.Reason = *req.Reason
+	}
+	if req.ReasonNote != nil {
+		in.ReasonNote = *req.ReasonNote
+	}
+	if req.PROnly != nil {
+		in.PROnly = *req.PROnly
+	}
+	l, err := a.store.UpdateLearning(r.Context(), in, s.Email)
 	if errors.Is(err, store.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "learning not found"})
 		return

@@ -200,6 +200,7 @@ func New(cfg *config.Config, exec executor.Executor, logger *slog.Logger, deps D
 		go s.tuningLoop()
 		go s.expiryLoop()
 		go s.renewLoop()
+		go s.learningsLoop()
 		s.durableDone = make(chan struct{})
 		go s.durableLoop()
 		go s.hostsLoop()

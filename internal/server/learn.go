@@ -20,6 +20,7 @@ import (
 	"github.com/divmora/code-review-console/internal/executor"
 	"github.com/divmora/code-review-console/internal/hosts"
 	"github.com/divmora/code-review-console/internal/httpx"
+	"github.com/divmora/code-review-console/internal/learnings"
 	"github.com/divmora/code-review-console/internal/store"
 )
 
@@ -30,8 +31,9 @@ import (
 // maxJobLearnings caps learnings per job (the CLI's limit).
 const maxJobLearnings = 100
 
-// learningsFor returns the active learnings that apply to a repository:
+// learningsFor returns the active learnings that apply to a merge request:
 // host-wide first, then groups and patterns, then the repository itself.
+// One limited to another merge request doesn't apply.
 func (s *Server) learningsFor(ctx context.Context, ref vcs.Ref) []config.Learning {
 	if s.store == nil || !s.settings.Runtime(ctx).LearningsEnabled {
 		return nil
@@ -43,7 +45,7 @@ func (s *Server) learningsFor(ctx context.Context, ref vcs.Ref) []config.Learnin
 	}
 	var matched []store.Learning
 	for _, l := range all {
-		if l.Status == store.LearningActive && l.AsRule().Matches(ref.Platform, ref.Host, ref.Repo) {
+		if l.Status == store.LearningActive && l.AsRule().Matches(ref.Platform, ref.Host, ref.Repo) && forPR(l, ref) {
 			matched = append(matched, l)
 		}
 	}
@@ -56,6 +58,39 @@ func (s *Server) learningsFor(ctx context.Context, ref vcs.Ref) []config.Learnin
 			break
 		}
 		out = append(out, config.Learning{Text: l.Text, Path: l.Path})
+	}
+	return out
+}
+
+// forPR reports whether a learning isn't limited to another merge request.
+func forPR(l store.Learning, ref vcs.Ref) bool {
+	return !l.PROnly || (l.SourceNumber == ref.Number && strings.EqualFold(l.SourceRepo, ref.Repo))
+}
+
+// maxKnownBytes bounds the learnings sent to "codereview learn", which
+// gets them in one environment variable.
+const maxKnownBytes = 48 << 10
+
+// knownLearnings are what "codereview learn" compares a reply with, so it
+// doesn't save the same rule again: the learnings in use, then the ones
+// waiting for an admin and the ones an admin rejected (issue #273).
+func (s *Server) knownLearnings(ctx context.Context, ref vcs.Ref) []config.Learning {
+	out := s.learningsFor(ctx, ref)
+	all, err := s.store.ListLearnings(ctx)
+	if err != nil {
+		s.logger.Warn("could not load learnings", "error", err)
+		return out
+	}
+	for _, l := range all {
+		if (l.Status == store.LearningPending || l.Rejected()) && l.AsRule().Matches(ref.Platform, ref.Host, ref.Repo) && forPR(l, ref) {
+			out = append(out, config.Learning{Text: l.Text, Path: l.Path})
+		}
+	}
+	size := 0
+	for i, l := range out {
+		if size += len(l.Text) + len(l.Path); size > maxKnownBytes {
+			return out[:i]
+		}
 	}
 	return out
 }
@@ -77,8 +112,10 @@ func (s *Server) withLearnings(ctx context.Context, ref vcs.Ref, ov *config.Over
 // saveLearning stores a learning scoped to the repository. It applies at
 // once only when learnings auto-activate and the author can push to the
 // repository; otherwise it waits for an admin (issue #32: anyone who can
-// comment must not be able to switch findings off).
-func (s *Server) saveLearning(ctx context.Context, tgt target, ref vcs.Ref, text, path, source, url, author, sourceRef string) (*store.Learning, error) {
+// comment must not be able to switch findings off). One close to a learning
+// an admin rejected also waits, next to that decision (issue #273). prOnly
+// limits it to this merge request.
+func (s *Server) saveLearning(ctx context.Context, tgt target, ref vcs.Ref, text, path, source, url, author, sourceRef string, prOnly bool) (*store.Learning, error) {
 	if s.store == nil {
 		return nil, errors.New("learnings need a database")
 	}
@@ -91,8 +128,19 @@ func (s *Server) saveLearning(ctx context.Context, tgt target, ref vcs.Ref, text
 	if len(text) > 600 {
 		text = text[:600]
 	}
-	return s.store.CreateLearning(ctx, store.Learning{Platform: ref.Platform, Host: ref.Host, Scope: strings.ToLower(ref.Repo),
-		Text: text, Path: path, Status: status, Source: source, SourceURL: url, SourceAuthor: author, SourceRole: role, SourceRef: sourceRef}, "bot")
+	l := store.Learning{Platform: ref.Platform, Host: strings.ToLower(ref.Host), Scope: strings.ToLower(ref.Repo),
+		Text: text, Path: path, Status: status, Source: source, SourceURL: url, SourceAuthor: author, SourceRole: role, SourceRef: sourceRef,
+		LearningFacts: store.LearningFacts{PROnly: prOnly, SourceRepo: strings.ToLower(ref.Repo), SourceNumber: ref.Number}}
+	if l.Status == store.LearningActive {
+		all, err := s.store.ListLearnings(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if learnings.Rejected(l, all) != nil {
+			l.Status = store.LearningPending
+		}
+	}
+	return s.store.CreateLearning(ctx, l, store.LearningBot)
 }
 
 // GitLab access levels (Developer and up can push).
@@ -179,7 +227,7 @@ func (s *Server) remember(tgt target, ref vcs.Ref, text, author, sourceRef strin
 			l := saved
 			if l == nil {
 				var err error
-				l, err = s.saveLearning(ctx, tgt, ref, text, "", "command", webURL(ref), author, sourceRef)
+				l, err = s.saveLearning(ctx, tgt, ref, text, "", "command", webURL(ref), author, sourceRef, false)
 				if errors.Is(err, store.ErrDuplicate) {
 					return nil
 				}
@@ -218,7 +266,7 @@ func (s *Server) learnFromReply(tgt target, ref vcs.Ref, in learnInput, sourceRe
 		Hold: s.tokenHold(ref.Platform, ref.Host, tgt.host.ID, ref.Repo),
 		Run: func(ctx context.Context, rep *Report) error {
 			tgt := s.current(tgt, ref.Repo)
-			in.Existing = s.learningsFor(ctx, ref)
+			in.Existing = s.knownLearnings(ctx, ref)
 			b, _ := json.Marshal(in)
 			t, err := s.newTask(ctx, tgt, ref, "learn", nil)
 			if err != nil {
@@ -234,7 +282,10 @@ func (s *Server) learnFromReply(tgt target, ref vcs.Ref, in learnInput, sourceRe
 				Text     string `json:"text"`
 				Path     string `json:"path"`
 				Reason   string `json:"reason"`
-				Usage    struct {
+				// ThisChange: the rule is only about this merge request
+				// ("that belongs to another ticket"). CLIs before 0.29.0 don't say.
+				ThisChange bool `json:"this_change"`
+				Usage      struct {
 					InputTokens  int `json:"InputTokens"`
 					OutputTokens int `json:"OutputTokens"`
 				} `json:"usage"`
@@ -247,7 +298,7 @@ func (s *Server) learnFromReply(tgt target, ref vcs.Ref, in learnInput, sourceRe
 				rep.Skipped, rep.Note = true, "no learning: "+out.Reason
 				return nil
 			}
-			l, err := s.saveLearning(ctx, tgt, ref, out.Text, out.Path, "reply", webURL(ref), in.Author, sourceRef)
+			l, err := s.saveLearning(ctx, tgt, ref, out.Text, out.Path, "reply", webURL(ref), in.Author, sourceRef, out.ThisChange)
 			if errors.Is(err, store.ErrDuplicate) {
 				rep.Skipped, rep.Note = true, "already learned from this comment"
 				return nil

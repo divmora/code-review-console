@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/divmora/code-review-bot/pkg/vcs"
 	"github.com/divmora/code-review-console/internal/hosts"
@@ -64,6 +65,7 @@ type ghPayload struct {
 	PullRequest struct {
 		Number int    `json:"number"`
 		State  string `json:"state"` // open, closed
+		Merged bool   `json:"merged"`
 		Head   struct {
 			Ref string `json:"ref"`
 			SHA string `json:"sha"`
@@ -174,6 +176,7 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 		if p.Action == "closed" {
 			ref := vcs.Ref{Platform: vcs.GitHub, Host: host, Repo: p.Repository.FullName, Number: firstNonZero(p.Number, p.PullRequest.Number)}
 			s.settleOutcomes(r.Context(), tgt, ref)
+			s.learningSource(r.Context(), ref, closedState(p.PullRequest.Merged), time.Now())
 			if s.queue.Cancel("review:"+ref.String(), "pull request closed before the review started") {
 				ignored(w, "pull request closed; cancelled its waiting review")
 				return

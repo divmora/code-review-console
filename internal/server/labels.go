@@ -18,22 +18,10 @@ import (
 // with the credential its reviews use. The admin panel shows them while
 // an admin picks label patterns (issue #162).
 func (s *Server) RepoLabels(ctx context.Context, platform, host, repo string) ([]vcs.Label, error) {
-	h, ok := s.hosts.Find(platform, host)
-	if !ok {
-		return nil, fmt.Errorf("no enabled %s host for %s: add it under Code hosts", platform, host)
-	}
-	if platform == hosts.Bitbucket {
+	if _, ok := s.hosts.Find(platform, host); ok && platform == hosts.Bitbucket {
 		return nil, hosts.ErrNoLabels
 	}
-	var installation int64
-	if app := s.ghApp(h.ID); platform == hosts.GitHub && app != nil && s.hosts.ForRepo(h, repo).Credential == 0 {
-		id, err := repoInstallation(ctx, app, h.BaseURL, repo)
-		if err != nil {
-			return nil, err
-		}
-		installation = id
-	}
-	tgt, err := s.targetOf(h, installation, repo)
+	tgt, err := s.repoTarget(ctx, platform, host, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -42,6 +30,24 @@ func (s *Server) RepoLabels(ctx context.Context, platform, host, repo string) ([
 		return nil, hosts.ErrNoLabels
 	}
 	return l.AvailableLabels(ctx, &vcs.PR{Repo: repo})
+}
+
+// repoTarget is the code host connection a repository's reviews use, for
+// calls that no webhook started (one names its GitHub App installation).
+func (s *Server) repoTarget(ctx context.Context, platform, host, repo string) (target, error) {
+	h, ok := s.hosts.Find(platform, host)
+	if !ok {
+		return target{}, fmt.Errorf("no enabled %s host for %s: add it under Code hosts", platform, host)
+	}
+	var installation int64
+	if app := s.ghApp(h.ID); platform == hosts.GitHub && app != nil && s.hosts.ForRepo(h, repo).Credential == 0 {
+		id, err := repoInstallation(ctx, app, h.BaseURL, repo)
+		if err != nil {
+			return target{}, err
+		}
+		installation = id
+	}
+	return s.targetOf(h, installation, repo)
 }
 
 // repoInstallation is the GitHub App installation that covers repo: webhooks

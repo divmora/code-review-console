@@ -513,6 +513,28 @@ func TestLoginAndManageRepos(t *testing.T) {
 	if code, body := e.do(t, "PUT", fmt.Sprintf("/admin/api/learnings/%d", lv.ID), csrf, map[string]any{"scope": "acme", "text": "Zeros are dropped on purpose.", "status": "disabled"}); code != 200 || !bytes.Contains(body, []byte(`"status":"disabled"`)) {
 		t.Errorf("update learning: %d %s", code, body)
 	}
+	put := func(patch map[string]any) (int, string) {
+		b := map[string]any{"scope": "acme", "text": "Zeros are dropped on purpose.", "status": "disabled"}
+		for k, v := range patch {
+			b[k] = v
+		}
+		code, body := e.do(t, "PUT", fmt.Sprintf("/admin/api/learnings/%d", lv.ID), csrf, b)
+		return code, string(body)
+	}
+	if code, body := put(map[string]any{"reason": "wrong", "reason_note": " the code pads them "}); code != 200 || !strings.Contains(body, `"reason":"wrong","reason_note":"the code pads them"`) {
+		t.Errorf("disable with a reason: %d %s", code, body)
+	}
+	if code, body := put(nil); code != 200 || !strings.Contains(body, `"reason":"wrong"`) {
+		t.Errorf("a client that doesn't send the reason keeps it: %d %s", code, body)
+	}
+	if code, _ := put(map[string]any{"reason": "because"}); code != 400 {
+		t.Errorf("unknown reason: %d", code)
+	}
+	// A new one like it is listed with that decision.
+	_, _ = e.do(t, "POST", "/admin/api/learnings", csrf, map[string]any{"platform": "gitlab", "host": "gitlab.example.com", "scope": "acme/pay", "text": "Zeros are dropped on purpose.", "status": "pending"})
+	if code, body := e.do(t, "GET", "/admin/api/learnings", "", nil); code != 200 || !bytes.Contains(body, []byte(fmt.Sprintf(`"flags":[],"similar":[%d]`, lv.ID))) {
+		t.Errorf("similar to a rejected one: %d %s", code, body)
+	}
 	if code, _ := e.do(t, "POST", "/admin/api/learnings", csrf, map[string]any{"platform": "gitlab", "host": "gitlab.example.com", "text": ""}); code != 400 {
 		t.Errorf("empty learning: %d", code)
 	}
